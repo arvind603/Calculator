@@ -1,5 +1,6 @@
 import { BAT_Z, BOWLER_CREASE_Z, STRIKER_CREASE_Z, STRIKER_STUMPS_Z } from './field';
 import type { BowlKind, Difficulty, Hand, Vec3 } from './types';
+import { NEUTRAL, type Conditions } from './venue';
 
 export type Variation = 'stock' | 'slower' | 'swing' | 'bigturn' | 'quicker';
 
@@ -61,7 +62,8 @@ export class Delivery {
   private vy1: number;
   private tauP: number;
 
-  constructor(spec: DeliverySpec, slow: number) {
+  /** cond: the pitch and the weather. The ball still pitches at spec.pitchX. */
+  constructor(spec: DeliverySpec, slow: number, cond: Conditions = NEUTRAL) {
     this.spec = spec;
     this.slow = slow;
     const armSide = spec.arm === 'R' ? -1 : 1; // over the wicket
@@ -77,16 +79,17 @@ export class Delivery {
     const tau = d / this.v0;
     this.tauP = tau;
     this.tPitch = tau / slow;
-    this.ax = (2 * spec.swing) / (tau * tau);
-    this.vx0 = (spec.pitchX - this.release.x - spec.swing) / tau;
+    const swing = spec.swing * cond.swing;
+    this.ax = (2 * swing) / (tau * tau);
+    this.vx0 = (spec.pitchX - this.release.x - swing) / tau;
     this.vy0 = (0.5 * G * tau * tau - this.release.y) / tau;
     const vyP = this.vy0 - G * tau;
     const pace = spec.kind === 'pace';
     const slowBall = spec.variation === 'slower';
-    this.v1 = this.v0 * (pace ? (slowBall ? 0.82 : 0.87) : 0.8);
-    const e = pace ? (slowBall ? 0.54 : 0.6) : 0.52;
+    this.v1 = this.v0 * (pace ? (slowBall ? 0.82 : 0.87) : 0.8) * cond.pace;
+    const e = (pace ? (slowBall ? 0.54 : 0.6) : 0.52) * cond.bounce;
     this.vy1 = -vyP * e;
-    this.vx1 = (this.vx0 + this.ax * tau) * 0.75 + spec.cut;
+    this.vx1 = (this.vx0 + this.ax * tau) * 0.75 + spec.cut * (pace ? 1 : cond.turn);
   }
 
   /** Position at game time t after the release. */

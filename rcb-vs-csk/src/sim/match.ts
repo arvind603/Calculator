@@ -12,6 +12,7 @@ import type {
   TeamSheet,
   Wicket,
 } from './types';
+import { conditionsFor, type Conditions, type VenueId } from './venue';
 
 export interface MatchConfig {
   /** Overs per side. 1 is used for a super over. */
@@ -22,6 +23,29 @@ export interface MatchConfig {
   /** Team that bats first. */
   battingFirst: TeamId;
   teams: Record<TeamId, TeamSheet>;
+  /** Reviews for each team in each innings. Default 2 (1 in a super over). */
+  reviewsPerInnings?: number;
+  venue?: VenueId;
+  /** Dew in the second innings (night match). */
+  dew?: boolean;
+  /** Start in the middle of a chase. The match then has one innings only. */
+  scenario?: ScenarioStart;
+}
+
+export interface ScenarioStart {
+  target: number;
+  score: number;
+  wickets: number;
+  /** Legal balls already bowled. */
+  balls: number;
+  strikerId: string;
+  nonStrikerId: string;
+  /** Runs and balls of the two batters at the start. */
+  strikerScore?: [number, number];
+  nonStrikerScore?: [number, number];
+  /** Legal balls already bowled by each bowler. */
+  bowlerBalls?: Record<string, number>;
+  lastOverBowlerId?: string;
 }
 
 export interface Innings {
@@ -43,6 +67,10 @@ export interface Innings {
   freeHit: boolean;
   complete: boolean;
   target: number | null;
+  /** Reviews left for each team in this innings. */
+  reviews: Record<TeamId, number>;
+  /** Score at the start of a scenario (not on the batting card). */
+  carried: { runs: number; wickets: number; balls: number } | null;
 }
 
 export interface BallSummary {
@@ -85,7 +113,8 @@ export class Match {
   constructor(config: MatchConfig) {
     this.config = config;
     for (const t of Object.values(config.teams)) for (const pl of t.xi) this.playerIndex.set(pl.id, pl);
-    this.innings.push(this.newInnings(config.battingFirst, null));
+    if (config.scenario) this.innings.push(this.scenarioInnings(config.scenario));
+    else this.innings.push(this.newInnings(config.battingFirst, null));
   }
 
   // ---------- Queries ----------
@@ -99,7 +128,28 @@ export class Match {
   }
 
   get complete(): boolean {
+    if (this.config.scenario) return this.innings[0].complete;
     return this.innings.length === 2 && this.innings[1].complete;
+  }
+
+  /** Pitch, ground and weather for the current innings. A scenario is a chase at night. */
+  conditions(): Conditions {
+    const idx = this.config.scenario ? 1 : this.innings.length - 1;
+    return conditionsFor(this.config.venue, !!this.config.dew, idx);
+  }
+
+  reviewsLeft(team: TeamId, inn: Innings = this.current): number {
+    return inn.reviews[team];
+  }
+
+  /** Records a review. A team keeps its review when the decision changes or stands on umpire's call. */
+  useReview(team: TeamId, retained: boolean, inn: Innings = this.current): void {
+    if (inn.reviews[team] <= 0) throw new Error(`${team} has no reviews left`);
+    if (!retained) inn.reviews[team] -= 1;
+  }
+
+  get reviewsPerInnings(): number {
+    return this.config.reviewsPerInnings ?? (this.config.overs === 1 ? 1 : 2);
   }
 
   get maxWickets(): number {
@@ -342,6 +392,7 @@ export class Match {
 
   result(): MatchResult | null {
     if (!this.complete) return null;
+    if (this.config.scenario) return this.chaseResult(this.innings[0]);
     const [a, b] = this.innings;
     const nameA = this.team(a.battingTeam).short;
     const nameB = this.team(b.battingTeam).short;
@@ -392,6 +443,51 @@ export class Match {
 
   // ---------- Internals ----------
 
+  private chaseResult(inn: Innings): MatchResult {
+    const t = inn.target!;
+    if (inn.score >= t) {
+      const wk = this.maxWickets - inn.wickets;
+      const left = this.ballsLeft(inn);
+      return {
+        winner: inn.battingTeam,
+        text: `${this.team(inn.battingTeam).short} won by ${wk} wicket${wk === 1 ? '' : 's'} (${left} ball${left === 1 ? '' : 's'} left)`,
+      };
+    }
+    if (inn.score === t - 1) return { winner: 'tie', text: 'Match tied' };
+    const r = t - 1 - inn.score;
+    return { winner: inn.bowlingTeam, text: `${this.team(inn.bowlingTeam).short} won by ${r} run${r === 1 ? '' : 's'}` };
+  }
+
+  /** A chase that starts in the middle of the innings. */
+  private scenarioInnings(sc: ScenarioStart): Innings {
+    const inn = this.newInnings(this.config.battingFirst, sc.target);
+    const xi = this.team(inn.battingTeam).xi.map((p) => p.id);
+    for (const id of [sc.strikerId, sc.nonStrikerId]) if (!xi.includes(id)) throw new Error(`${id} is not in the batting XI`);
+    const others = xi.filter((id) => id !== sc.strikerId && id !== sc.nonStrikerId);
+    const order = [...others.slice(0, sc.wickets), sc.strikerId, sc.nonStrikerId, ...others.slice(sc.wickets)];
+    inn.bat = order.map((id) => ({ id, runs: 0, balls: 0, fours: 0, sixes: 0, out: false, batted: false, how: '' }));
+    for (let i = 0; i < sc.wickets; i++) Object.assign(inn.bat[i], { out: true, batted: true, how: 'out before the scenario' });
+    const s = inn.bat[sc.wickets];
+    const n = inn.bat[sc.wickets + 1];
+    s.batted = n.batted = true;
+    [s.runs, s.balls] = sc.strikerScore ?? [0, 0];
+    [n.runs, n.balls] = sc.nonStrikerScore ?? [0, 0];
+    inn.strikerId = sc.strikerId;
+    inn.nonStrikerId = sc.nonStrikerId;
+    inn.nextBatIdx = sc.wickets + 2;
+    inn.score = sc.score;
+    inn.wickets = sc.wickets;
+    inn.legalBalls = sc.balls;
+    inn.carried = { runs: sc.score - s.runs - n.runs, wickets: sc.wickets, balls: sc.balls };
+    for (const [id, balls] of Object.entries(sc.bowlerBalls ?? {})) {
+      const c = inn.bowl.find((b) => b.id === id);
+      if (!c) throw new Error(`${id} is not in the bowling XI`);
+      c.balls = balls;
+    }
+    inn.lastOverBowlerId = sc.lastOverBowlerId ?? null;
+    return inn;
+  }
+
   private newInnings(battingTeam: TeamId, target: number | null): Innings {
     const bowlingTeam: TeamId = battingTeam === 'RCB' ? 'CSK' : 'RCB';
     const bat: BatCard[] = this.team(battingTeam).xi.map((pl) => ({
@@ -436,6 +532,8 @@ export class Match {
       freeHit: false,
       complete: false,
       target,
+      reviews: { RCB: this.reviewsPerInnings, CSK: this.reviewsPerInnings },
+      carried: null,
     };
   }
 

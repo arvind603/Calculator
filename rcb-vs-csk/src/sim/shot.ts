@@ -1,5 +1,6 @@
 import type { Delivery } from './delivery';
-import { BAT_Z, IDEAL_TAP_DIST, STRIKER_STUMPS_Z, STUMP_H, STUMP_HALF_W, BALL_R, legSign } from './field';
+import { BAT_Z, IDEAL_TAP_DIST, STUMP_H, STUMP_HALF_W, BALL_R, legSign } from './field';
+import { legsFor, padImpact, type LbwCheck } from './drs';
 import { clamp, type Rng } from './rng';
 import type { Difficulty, Player } from './types';
 
@@ -59,8 +60,10 @@ export interface ShotResult {
 }
 
 export interface PassResult {
-  /** What happens when the bat does not touch the ball. */
-  kind: 'bowled' | 'lbw' | 'pad' | 'stumped' | 'wide' | 'through';
+  /** What happens when the bat does not touch the ball. 'pad' = the ball hit a leg first (see lbw). */
+  kind: 'bowled' | 'pad' | 'stumped' | 'wide' | 'through';
+  /** Set when the ball hit the pad: the data for the umpire and for the DRS. */
+  lbw?: LbwCheck;
 }
 
 export const TIMING_BANDS = { perfect: 0.45, good: 1.0, ok: 1.7, poor: 2.5 };
@@ -242,7 +245,7 @@ export function resolveShot(input: ShotInput, ctx: ShotContext): ShotResult {
   return res;
 }
 
-/** The bat did not touch the ball: stumps, pad, keeper or wide. */
+/** The bat did not touch the ball: pad, stumps, keeper or wide. */
 export function resolvePass(
   delivery: Delivery,
   batter: Player,
@@ -250,21 +253,14 @@ export function resolvePass(
   rng: Rng,
 ): PassResult {
   const side = legSign(batter.hand);
+  // The legs come first: the ball can hit the pad before it reaches the stumps.
+  const legs = legsFor(delivery, batter.hand, played, footworkFor(delivery), rng);
+  const lbw = padImpact(delivery, batter.hand, legs, played !== 'leave');
+  if (lbw) return { kind: 'pad', lbw };
   const st = delivery.atStumps();
   const cr = delivery.atCrease();
   const off = -side * cr.x;
-  const hits = Math.abs(st.x) <= STUMP_HALF_W + BALL_R && st.y <= STUMP_H + BALL_R * 0.5;
-  if (hits) {
-    if (played !== 'leave') {
-      const offSt = -side * st.x;
-      const pPad = offSt < 0.03 ? 0.45 : 0.22;
-      if (rng.chance(pPad)) {
-        const pitchedOutsideLeg = -side * delivery.pitch.x < -(STUMP_HALF_W + 0.02) && delivery.pitch.z > STRIKER_STUMPS_Z + 1.3;
-        return { kind: pitchedOutsideLeg ? 'pad' : 'lbw' };
-      }
-    }
-    return { kind: 'bowled' };
-  }
+  if (Math.abs(st.x) <= STUMP_HALF_W + BALL_R && st.y <= STUMP_H + BALL_R * 0.5) return { kind: 'bowled' };
   if (off > 0.92 || off < -0.42 || cr.y > 2.1) return { kind: 'wide' };
   if (delivery.spec.kind === 'spin' && played !== 'leave' && played !== 'defend' && footworkFor(delivery) === 'front') {
     if (rng.chance(played === 'loft' ? 0.3 : 0.1)) return { kind: 'stumped' };

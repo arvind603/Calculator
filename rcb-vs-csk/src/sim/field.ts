@@ -88,16 +88,24 @@ const FIELDS: Record<FieldKey, string[]> = {
   'defend-death-spin': ['short third', 'extra cover', 'mid-wicket', 'short fine leg', 'long-off', 'long-on', 'deep mid-wicket', 'deep square leg', 'deep cover'],
 };
 
-export function spotPosition(name: string, hand: Hand): FieldSpot {
+/** boundary: the boundary radius of the venue. Deep fielders move with the rope. */
+export function spotPosition(name: string, hand: Hand, boundary = BOUNDARY_R): FieldSpot {
   const [deg, dist] = SPOTS[name];
   const a = (deg * Math.PI) / 180;
   const side = legSign(hand);
-  return { name, x: Math.sin(a) * dist * side, z: STRIKER_CREASE_Z + Math.cos(a) * dist };
+  let x = Math.sin(a) * dist * side;
+  let z = STRIKER_CREASE_Z + Math.cos(a) * dist;
+  if (dist > 40 && boundary !== BOUNDARY_R) {
+    const k = boundary / BOUNDARY_R;
+    x *= k;
+    z *= k;
+  }
+  return { name, x, z };
 }
 
 /** The 9 outfield positions for the phase, bowler type and batter hand. */
-export function getField(phase: Phase, kind: BowlKind, hand: Hand, plan: FieldPlan = 'balanced'): FieldSpot[] {
-  return FIELDS[`${plan}-${phase}-${kind}`].map((n) => spotPosition(n, hand));
+export function getField(phase: Phase, kind: BowlKind, hand: Hand, plan: FieldPlan = 'balanced', boundary = BOUNDARY_R): FieldSpot[] {
+  return FIELDS[`${plan}-${phase}-${kind}`].map((n) => spotPosition(n, hand, boundary));
 }
 
 export function keeperSpot(kind: BowlKind): FieldSpot {
@@ -111,7 +119,7 @@ export interface FieldCheck {
   insideBoundary: boolean;
 }
 
-export function checkField(spots: FieldSpot[], hand: Hand): FieldCheck {
+export function checkField(spots: FieldSpot[], hand: Hand, boundary = BOUNDARY_R): FieldCheck {
   const side = legSign(hand);
   let outsideRing = 0;
   let leg = 0;
@@ -121,7 +129,7 @@ export function checkField(spots: FieldSpot[], hand: Hand): FieldCheck {
     if (!insideRing(s.x, s.z)) outsideRing++;
     if (s.x * side > 0.5) leg++;
     if (s.x * side > 0.5 && s.z < STRIKER_CREASE_Z) behind++;
-    if (Math.hypot(s.x, s.z) > BOUNDARY_R - 1.5) inside = false;
+    if (Math.hypot(s.x, s.z) > boundary - 1.5) inside = false;
   }
   return { outsideRing, legSide: leg, behindSquareLeg: behind, insideBoundary: inside };
 }

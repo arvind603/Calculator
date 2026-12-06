@@ -1,4 +1,13 @@
 import { BOUNDARY_R, BOWLER_STUMPS_Z, STRIKER_STUMPS_Z } from './field';
+
+/** Ground for the ball after the hit. */
+export interface GroundEnv {
+  boundary: number;
+  drag: number;
+  roll: number;
+}
+
+export const DEFAULT_GROUND: GroundEnv = { boundary: BOUNDARY_R, drag: 1, roll: 1 };
 import type { Rng } from './rng';
 import type { Vec3 } from './types';
 
@@ -26,7 +35,7 @@ const DRAG = 0.0068;
 const PATH_DT = 1 / 60;
 
 /** Integrates the ball after it leaves the bat. Angle 0 = +z, positive toward +x. */
-export function simulatePath(start: Vec3, speed: number, angle: number, elev: number, maxT = 14): BallPath {
+export function simulatePath(start: Vec3, speed: number, angle: number, elev: number, maxT = 14, env: GroundEnv = DEFAULT_GROUND): BallPath {
   const samples: PathSample[] = [];
   let { x, y, z } = start;
   const ch = Math.cos(elev) * speed;
@@ -43,7 +52,7 @@ export function simulatePath(start: Vec3, speed: number, angle: number, elev: nu
     const t = i * PATH_DT;
     const vh = Math.hypot(vx, vz);
     samples.push({ t, x, y, z, v: vh, air });
-    if (boundary === 0 && Math.hypot(x, z) >= BOUNDARY_R) {
+    if (boundary === 0 && Math.hypot(x, z) >= env.boundary) {
       boundary = air ? 6 : 4;
       boundaryIndex = i;
     }
@@ -54,7 +63,7 @@ export function simulatePath(start: Vec3, speed: number, angle: number, elev: nu
     if (!boundary && rolling && vh < 0.4) break;
 
     if (rolling) {
-      const dec = 1.5 + 0.12 * vh;
+      const dec = (1.5 + 0.12 * vh) * env.roll;
       const nv = Math.max(0, vh - dec * PATH_DT);
       const k = vh > 1e-6 ? nv / vh : 0;
       vx *= k;
@@ -62,7 +71,7 @@ export function simulatePath(start: Vec3, speed: number, angle: number, elev: nu
       y = 0;
     } else {
       const v = Math.hypot(vx, vy, vz);
-      const d = DRAG * v;
+      const d = DRAG * env.drag * v;
       vx -= vx * d * PATH_DT;
       vz -= vz * d * PATH_DT;
       vy -= (G + vy * d) * PATH_DT;

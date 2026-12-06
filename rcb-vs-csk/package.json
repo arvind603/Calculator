@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "balance": "vitest run --config vitest.balance.config.ts",
+    "balance": "vitest run --config vitest.balance.config.ts scripts/balance.bench.ts",
     "e2e": "node e2e/match.e2e.cjs",
     "screenshots": "node e2e/screenshots.cjs"
   },

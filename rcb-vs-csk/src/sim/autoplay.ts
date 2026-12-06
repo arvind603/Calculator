@@ -2,9 +2,10 @@ import { aiBatPlan, VARIATIONS, type BowlInput } from './ai';
 import { BallSim, type BallOutcome } from './ballsim';
 import { Delivery, slowFactor } from './delivery';
 import { BAT_Z, IDEAL_TAP_DIST, legSign } from './field';
-import { applyOutcome, ensureAiBowler, makeBallContext, nextAiDelivery, nextUserDelivery } from './flow';
+import { reviewOffer, settleBall, ensureAiBowler, makeBallContext, nextAiDelivery, nextUserDelivery } from './flow';
 import { Match, type MatchConfig } from './match';
 import { clamp, Rng } from './rng';
+import { aiWantsReview } from './drs';
 import type { TeamId } from './types';
 
 /** A model of a person who plays the game. Used for tests and the balance check. */
@@ -60,7 +61,7 @@ export function playBall(match: Match, userTeam: TeamId, bot: BotProfile, rng: R
   let tapDist = 0;
   let plan: ReturnType<typeof aiBatPlan> | null = null;
   if (userBats) {
-    const d = new Delivery(spec, slowFactor(spec.kind, match.config.difficulty));
+    const d = new Delivery(spec, slowFactor(spec.kind, match.config.difficulty), ctx.cond);
     plan = aiBatPlan(d, { ...ctx.striker, bat: 90 }, ctx.bowler, ctx.fielders, ctx.situation, 'normal', rng, ctx.freeHit);
     tapDist = IDEAL_TAP_DIST + rng.gauss() * bot.timingSigma;
   }
@@ -77,7 +78,10 @@ export function playBall(match: Match, userTeam: TeamId, bot: BotProfile, rng: R
     sim.takeEvents();
   }
   if (!sim.outcome) throw new Error('Ball did not finish');
-  applyOutcome(match, sim.outcome);
+  // Both captains use the same review logic.
+  const offer = reviewOffer(match, sim.outcome);
+  const wants = !!offer && aiWantsReview(offer.info, rng, match.reviewsLeft(offer.team));
+  settleBall(match, sim.outcome, wants);
   return sim.outcome;
 }
 

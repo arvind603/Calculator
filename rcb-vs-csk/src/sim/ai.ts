@@ -1,5 +1,6 @@
 import { Delivery, slowFactor, type DeliverySpec, type Variation } from './delivery';
 import { STRIKER_CREASE_Z, STRIKER_STUMPS_Z, legSign, type FieldPlan } from './field';
+import { NEUTRAL, type Conditions } from './venue';
 import type { Fielder } from './fielding';
 import type { Match } from './match';
 import { clamp, type Rng } from './rng';
@@ -70,11 +71,11 @@ function baseSpec(bowler: Player, variation: Variation, rng: Rng): DeliverySpec 
 }
 
 /** Sets pitchX so that the ball passes the stumps at world x = xAtStumps. */
-export function aimAtStumps(spec: DeliverySpec, xAtStumps: number): void {
+export function aimAtStumps(spec: DeliverySpec, xAtStumps: number, cond: Conditions = NEUTRAL): void {
   let px = xAtStumps;
   for (let i = 0; i < 4; i++) {
     spec.pitchX = px;
-    const got = new Delivery(spec, 1).atStumps().x;
+    const got = new Delivery(spec, 1, cond).atStumps().x;
     px += xAtStumps - got;
   }
   spec.pitchX = px;
@@ -96,7 +97,7 @@ function weighted<T extends string>(rng: Rng, table: Record<T, number>): T {
 }
 
 /** Delivery from a computer bowler to the player. */
-export function aiDelivery(bowler: Player, batter: Player, sit: Situation, difficulty: Difficulty, rng: Rng): DeliverySpec {
+export function aiDelivery(bowler: Player, batter: Player, sit: Situation, difficulty: Difficulty, rng: Rng, cond: Conditions = NEUTRAL): DeliverySpec {
   const kind = bowler.bowl!.kind;
   const side = legSign(batter.hand);
   const dF = difficulty === 'easy' ? 1.3 : difficulty === 'hard' ? 0.82 : 1;
@@ -122,13 +123,13 @@ export function aiDelivery(bowler: Player, batter: Player, sit: Situation, diffi
   const table = kind === 'pace' ? PACE_LENGTH : SPIN_LENGTH;
   const skillErr = (100 - bowler.bowling) / 100;
   const bad = rng.chance(difficulty === 'easy' ? 0.09 : difficulty === 'hard' ? 0.03 : 0.055) ? 2.6 : 1;
-  const sLine = (0.15 + skillErr * 0.25) * dF * bad;
-  const sLen = (0.45 + skillErr * 0.9) * dF * bad;
+  const sLine = (0.15 + skillErr * 0.25) * dF * bad * cond.accuracy;
+  const sLen = (0.45 + skillErr * 0.9) * dF * bad * cond.accuracy;
   spec.length = clamp(table[lenName] + rng.gauss() * sLen, 0.6, 12.5);
   let off = lenName === 'bouncer' ? -0.05 : lenName === 'yorker' ? 0.05 : 0.17;
   if (kind === 'spin') off = 0.12;
   off += rng.gauss() * sLine;
-  aimAtStumps(spec, -side * off);
+  aimAtStumps(spec, -side * off, cond);
   spec.noBall = rng.chance(0.012);
   return spec;
 }
@@ -145,10 +146,10 @@ export interface BowlInput {
 }
 
 /** Delivery from the player's bowler. */
-export function userDelivery(bowler: Player, input: BowlInput, rng: Rng): DeliverySpec {
+export function userDelivery(bowler: Player, input: BowlInput, rng: Rng, cond: Conditions = NEUTRAL): DeliverySpec {
   const spec = baseSpec(bowler, input.variation, rng);
   const acc = clamp(input.accuracy, 0, 1);
-  const r = Math.pow(1 - acc, 1.6) * 1.25 * (1.35 - bowler.bowling / 160) + 0.04;
+  const r = (Math.pow(1 - acc, 1.6) * 1.25 * (1.35 - bowler.bowling / 160) + 0.04) * cond.accuracy;
   const phi = rng.range(0, Math.PI * 2);
   spec.pitchX = input.x + Math.cos(phi) * r * 0.55 + rng.gauss() * 0.03;
   spec.length = clamp(input.length + Math.sin(phi) * r * 2.4, 0.5, 13);

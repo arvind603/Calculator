@@ -15,6 +15,8 @@ import { pathAt, planFielding, simulatePath, throwTime, type BallPath, type Fiel
 import type { Rng } from './rng';
 import { TIMING_BANDS, resolvePass, resolveShot, timingWindow, type PassResult, type ShotResult, type ShotType } from './shot';
 import type { BallEvent, Difficulty, Phase, Player, TeamSheet, Vec3, Wicket } from './types';
+import { umpireLbw, type ReviewInfo } from './drs';
+import { NEUTRAL, type Conditions } from './venue';
 
 export interface BallContext {
   rng: Rng;
@@ -29,6 +31,10 @@ export interface BallContext {
   /** True if a person bats. If false, the computer bats and runs. */
   userBatting: boolean;
   situation: Situation;
+  /** Pitch, ground and weather for this innings. */
+  cond?: Conditions;
+  /** Test hook: forces the on-field decision on an appeal. */
+  umpire?: 'out' | 'notOut';
 }
 
 export type SimEvent =
@@ -38,7 +44,8 @@ export type SimEvent =
   | { type: 'leave' }
   | { type: 'contact'; shot: ShotResult }
   | { type: 'bowled'; out: boolean }
-  | { type: 'pad'; out: boolean }
+  | { type: 'pad'; out: boolean; appeal: boolean }
+  | { type: 'appeal'; out: boolean; kind: 'lbw' | 'caughtBehind' }
   | { type: 'keeperTake' }
   | { type: 'stumped'; out: boolean }
   | { type: 'landed'; pos: Vec3 }
@@ -67,6 +74,8 @@ export interface BallOutcome {
   noBall: boolean;
   /** True when a dismissal did not count because of a free hit or a no-ball. */
   saved: boolean;
+  /** Set when a team can ask for a review of the on-field decision. */
+  review: ReviewInfo | null;
 }
 
 interface Move {
@@ -91,9 +100,10 @@ export function buildFielders(
   phase: Phase,
   difficulty: Difficulty,
   plan: FieldPlan = 'balanced',
+  boundary?: number,
 ): Fielder[] {
   const kind = bowler.bowl!.kind;
-  const spots = getField(phase, kind, striker.hand, plan);
+  const spots = getField(phase, kind, striker.hand, plan, boundary);
   const others = team.xi.filter((pl) => pl.id !== bowler.id && pl.id !== team.keeperId);
   const out: Fielder[] = spots.map((s, i) => {
     const deep = Math.hypot(s.x, s.z) > 40;
@@ -157,10 +167,13 @@ export class BallSim {
   private moves: (Move | null)[];
   private fieldOpts: { catchSkill: number; speedScale: number };
   private playedType: ShotType | 'leave' = 'leave';
+  private review: ReviewInfo | null = null;
+  readonly cond: Conditions;
 
   constructor(ctx: BallContext) {
     this.ctx = ctx;
-    this.delivery = new Delivery(ctx.spec, slowFactor(ctx.spec.kind, ctx.difficulty));
+    this.cond = ctx.cond ?? NEUTRAL;
+    this.delivery = new Delivery(ctx.spec, slowFactor(ctx.spec.kind, ctx.difficulty), this.cond);
     this.runupTime = ctx.spec.kind === 'pace' ? 2.3 : 1.6;
     this.ball = { ...this.delivery.release };
     this.contactT = this.delivery.tBat;
@@ -178,6 +191,7 @@ export class BallSim {
         : d === 'hard'
           ? { catchSkill: 0.92, speedScale: 0.95 }
           : { catchSkill: 1, speedScale: 1 };
+    this.fieldOpts.catchSkill *= this.cond.catchSkill;
     if (!ctx.userBatting) {
       this.aiPlan = aiBatPlan(this.delivery, ctx.striker, ctx.bowler, ctx.fielders, ctx.situation, d, ctx.rng, ctx.freeHit);
       this.aiSwingT = Math.max(0.04, this.delivery.timeAtZ(BAT_Z + IDEAL_TAP_DIST + this.aiPlan.timingErr));
@@ -351,7 +365,7 @@ export class BallSim {
       }
       this.pass = resolvePass(d, this.ctx.striker, this.playedType, this.ctx.rng);
       const k = this.pass.kind;
-      this.passT = k === 'lbw' || k === 'pad' ? d.timeAtZ(STRIKER_CREASE_Z) : k === 'bowled' ? d.tStumps : d.timeAtZ(this.keeperZ() + 0.35);
+      this.passT = k === 'pad' ? this.pass.lbw!.tImpact : k === 'bowled' ? d.tStumps : d.timeAtZ(this.keeperZ() + 0.35);
     }
     if (this.pass && !this.passDone && tf >= this.passT) this.resolvePassNow();
   }
@@ -364,7 +378,7 @@ export class BallSim {
     // After the pass is resolved the ball stays where it stopped.
     const tf = Math.min(this.flightT, this.passT);
     this.ball = this.delivery.pos(tf);
-    if (this.pass && (this.pass.kind === 'lbw' || this.pass.kind === 'pad' || this.pass.kind === 'bowled')) {
+    if (this.pass && (this.pass.kind === 'pad' || this.pass.kind === 'bowled')) {
       const since = this.flightT - this.passT;
       this.ball.y = Math.max(0.04, this.ball.y - since * 1.6);
     }
@@ -382,13 +396,22 @@ export class BallSim {
       if (protectedBall) this.saved = true;
       else this.wicket = { kind: 'bowled', batterId: this.ctx.striker.id };
       settle = 1.3;
-    } else if (k === 'lbw') {
-      this.emit({ type: 'pad', out: !protectedBall });
-      if (protectedBall) this.saved = true;
-      else this.wicket = { kind: 'lbw', batterId: this.ctx.striker.id };
-      settle = 1.4;
     } else if (k === 'pad') {
-      this.emit({ type: 'pad', out: false });
+      const c = this.pass!.lbw!;
+      if (protectedBall) {
+        // No LBW from a free hit or a no-ball.
+        this.emit({ type: 'pad', out: false, appeal: false });
+      } else {
+        const call = this.forced(umpireLbw(c, this.ctx.rng));
+        const wicket: Wicket = { kind: 'lbw', batterId: this.ctx.striker.id };
+        this.emit({ type: 'pad', out: call.out, appeal: call.appeal });
+        if (call.appeal) {
+          this.review = { kind: 'lbw', onFieldOut: call.out, lbw: c, edge: false, wicket };
+          if (!call.out) this.emit({ type: 'appeal', out: false, kind: 'lbw' });
+        }
+        if (call.out) this.wicket = wicket;
+        settle = call.appeal ? 1.4 : 0.9;
+      }
     } else {
       this.emit({ type: 'keeperTake' });
       if (k === 'stumped') {
@@ -396,10 +419,31 @@ export class BallSim {
         if (protectedBall) this.saved = true;
         else this.wicket = { kind: 'stumped', batterId: this.ctx.striker.id, fielderId: keeper.id };
         settle = 1.3;
+      } else if (k === 'through' && this.swung && !protectedBall) {
+        // The ball passed close to the bat. The fielders can appeal for a catch behind.
+        const side = this.ctx.striker.hand === 'R' ? 1 : -1;
+        const cr = this.delivery.atCrease();
+        const off = -side * cr.x;
+        const near = off > -0.1 && off < 0.55 && cr.y < 1.3;
+        const rng = this.ctx.rng;
+        if (this.ctx.umpire || (near && rng.chance(0.3))) {
+          const out = this.ctx.umpire ? this.ctx.umpire === 'out' : rng.chance(0.22);
+          const wicket: Wicket = { kind: 'caughtBehind', batterId: this.ctx.striker.id, fielderId: keeper.id };
+          this.review = { kind: 'caughtBehind', onFieldOut: out, lbw: null, edge: false, wicket };
+          this.emit({ type: 'appeal', out, kind: 'caughtBehind' });
+          if (out) this.wicket = wicket;
+          settle = 1.4;
+        }
       }
     }
     this.phase = 'settle';
     this.settleUntil = this.t + settle;
+  }
+
+  /** Applies the test hook to an umpire decision. */
+  private forced(call: { appeal: boolean; out: boolean }): { appeal: boolean; out: boolean } {
+    if (!this.ctx.umpire) return call;
+    return { appeal: true, out: this.ctx.umpire === 'out' };
   }
 
   // ---------- Play after contact ----------
@@ -409,7 +453,7 @@ export class BallSim {
     const p = this.delivery.pos(tf);
     const start = { x: p.x, y: Math.min(1.9, Math.max(0.18, p.y)), z: p.z };
     this.tContact = this.t;
-    this.path = simulatePath(start, shot.speed, shot.angle, shot.elev);
+    this.path = simulatePath(start, shot.speed, shot.angle, shot.elev, 14, { boundary: this.cond.boundary, drag: this.cond.drag, roll: this.cond.roll });
     this.plan = planFielding(this.path, this.ctx.fielders, this.ctx.rng, this.fieldOpts);
     this.planMoves();
     this.ball = start;
@@ -482,12 +526,22 @@ export class BallSim {
         case 'catch': {
           this.ball = { ...plan.pos };
           const f = this.ctx.fielders[plan.fielder];
-          this.emit({ type: 'catch', fielder: plan.fielder, out: !protectedBall, dive: plan.dive });
+          let out = !protectedBall;
+          const wicket: Wicket = { kind: f.keeper ? 'caughtBehind' : 'caught', batterId: this.ctx.striker.id, fielderId: f.id };
+          if (out && f.keeper) {
+            // A thin edge to the keeper: the umpire can miss the sound.
+            out = this.ctx.umpire ? this.ctx.umpire === 'out' : !this.ctx.rng.chance(0.12);
+            this.review = { kind: 'caughtBehind', onFieldOut: out, lbw: null, edge: true, wicket };
+          }
+          this.emit({ type: 'catch', fielder: plan.fielder, out, dive: plan.dive });
           if (protectedBall) {
             this.saved = true;
-          } else {
+          } else if (out) {
             this.caught = true;
-            this.wicket = { kind: f.keeper ? 'caughtBehind' : 'caught', batterId: this.ctx.striker.id, fielderId: f.id };
+            this.wicket = wicket;
+          } else {
+            this.emit({ type: 'appeal', out: false, kind: 'caughtBehind' });
+            this.running = false;
           }
           this.arrived = true;
           this.phase = 'settle';
@@ -655,6 +709,10 @@ export class BallSim {
     else text = `${runsBat} run${runsBat > 1 ? 's' : ''}`;
     if (spec.noBall && !wide && text !== 'NO-BALL') text = `NO-BALL + ${text}`;
     if (this.saved) detail = ctx.freeHit ? 'Free hit: not out' : 'No-ball: not out';
+    if (this.review && !this.review.onFieldOut) {
+      text = 'NOT OUT';
+      detail = this.review.kind === 'lbw' ? 'LBW appeal' : 'Caught-behind appeal';
+    }
     this.outcome = {
       event,
       text,
@@ -668,6 +726,7 @@ export class BallSim {
       wide,
       noBall: !!event.noBall,
       saved: this.saved,
+      review: this.review,
     };
     this.phase = 'done';
   }

@@ -70,7 +70,7 @@ export interface Innings {
   /** Reviews left for each team in this innings. */
   reviews: Record<TeamId, number>;
   /** Score at the start of a scenario (not on the batting card). */
-  carried: { runs: number; wickets: number; balls: number } | null;
+  carried: { runs: number; wickets: number; balls: number; earlier: number } | null;
 }
 
 export interface BallSummary {
@@ -478,7 +478,7 @@ export class Match {
     inn.score = sc.score;
     inn.wickets = sc.wickets;
     inn.legalBalls = sc.balls;
-    inn.carried = { runs: sc.score - s.runs - n.runs, wickets: sc.wickets, balls: sc.balls };
+    inn.carried = { runs: sc.score, wickets: sc.wickets, balls: sc.balls, earlier: sc.score - s.runs - n.runs };
     for (const [id, balls] of Object.entries(sc.bowlerBalls ?? {})) {
       const c = inn.bowl.find((b) => b.id === id);
       if (!c) throw new Error(`${id} is not in the bowling XI`);

@@ -74,6 +74,7 @@ export function scorecard(match: Match, inn: Innings): string {
       <h3>${esc(team.name)} batting</h3>
       <table class="sc"><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>
       ${rows}
+      ${inn.carried ? `<tr><td><b>Before the scenario</b><span>${inn.carried.runs}/${inn.carried.wickets} after ${Math.floor(inn.carried.balls / 6)}.${inn.carried.balls % 6} ov: other batters and extras</span></td><td class="r">${inn.carried.earlier}</td><td colspan="4"></td></tr>` : ''}
       <tr><td><b>Extras</b><span>w ${ex.wides}, nb ${ex.noBalls}, b ${ex.byes}, lb ${ex.legByes}</span></td><td class="r">${exTotal}</td><td colspan="4"></td></tr>
       <tr class="tot"><td>Total</td><td colspan="5">${inn.score}/${inn.wickets} (${match.oversText(inn)} ov, RR ${match.runRate(inn).toFixed(2)})</td></tr>
       </tbody></table>

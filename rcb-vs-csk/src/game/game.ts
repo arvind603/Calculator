@@ -1,19 +1,24 @@
 import { World } from '../render/world';
-import { VARIATIONS, VARIATION_LABEL, aiChooseBowler, type BowlInput } from '../sim/ai';
+import { VARIATIONS, VARIATION_LABEL, aiChooseBowler, aimAtStumps, type BowlInput } from '../sim/ai';
 import { BallSim, type BallContext, type BallOutcome, type SimEvent } from '../sim/ballsim';
 import type { DeliverySpec, Variation } from '../sim/delivery';
 import { STRIKER_CREASE_Z, STRIKER_STUMPS_Z, legSign, type FieldPlan } from '../sim/field';
-import { makeBallContext, nextAiDelivery, nextUserDelivery } from '../sim/flow';
+import { makeBallContext, nextAiDelivery, nextUserDelivery, reviewOffer, settleBall, type ReviewOffer } from '../sim/flow';
 import { Match, type BallSummary } from '../sim/match';
 import { Rng, clamp } from '../sim/rng';
 import type { ShotType } from '../sim/shot';
 import { RCB_SQUAD, defaultXi, makeTeam, validateXi } from '../sim/squads';
-import type { Player, TeamId } from '../sim/types';
+import type { Difficulty, Player, TeamId } from '../sim/types';
 import { UI, type StartOptions } from '../ui/ui';
 import { Sfx } from './audio';
+import { aiWantsReview, reviewResult, type ReviewResult } from '../sim/drs';
+import { SCENARIOS, scenarioConfig, scoreScenario, type Scenario } from '../sim/scenarios';
+import { VENUES } from '../sim/venue';
+import { TRACK, trackingFrom, type TrackingData } from '../render/drs';
+import type { DrsRow } from '../ui/ui';
 import { loadSaved, saveSaved, type Saved } from './store';
 
-type State = 'menu' | 'tie' | 'pickBowler' | 'prepare' | 'bowlAim' | 'bowlMeter' | 'ball' | 'result' | 'replay' | 'break' | 'end';
+type State = 'menu' | 'tie' | 'reviewOffer' | 'review' | 'pickBowler' | 'prepare' | 'bowlAim' | 'bowlMeter' | 'ball' | 'result' | 'replay' | 'break' | 'end';
 
 const USER: TeamId = 'RCB';
 const METER_CENTRE = 0.48;
@@ -66,6 +71,17 @@ export class Game {
   private mainMatch: Match | null = null;
   private superRound = 0;
   private milestones = new Set<string>();
+  private scenario: Scenario | null = null;
+  /** The outcome that waits for a review decision. */
+  private pending: BallOutcome | null = null;
+  private offer: (ReviewOffer & { userDecides: boolean; aiChoice: boolean }) | null = null;
+  private offerTime = 0;
+  private rv: { offer: ReviewOffer; result: ReviewResult; track: TrackingData | null; hold: number; edgeDone: boolean } | null = null;
+  lastReview: { kind: string; team: string; out: boolean; overturned: boolean; umpiresCall: boolean } | null = null;
+  /** Test hooks. */
+  debugUmpire: 'out' | 'notOut' | null = null;
+  debugSpec: (Partial<DeliverySpec> & { aimX?: number; aimOff?: number }) | null = null;
+  debugAiTiming: number | null = null;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.canvas = canvas;
@@ -82,9 +98,16 @@ export class Game {
       },
       fieldPlan: (p) => this.setFieldPlan(p),
       superOver: () => this.startSuperOver(),
+      scenario: (id) => this.startScenario(id),
+      openScenarios: () => {
+        this.toMenu();
+        this.ui.showScenarios();
+      },
+      review: (yes) => this.answerReview(yes, true),
       options: (o) => {
         Object.assign(this.saved, o);
         saveSaved(this.saved);
+        this.world.setVenue(o.venue);
       },
       shotType: (t) => this.setShotType(t),
       run: () => this.callRun(),
@@ -124,7 +147,9 @@ export class Game {
     // Restore the saved settings.
     const xi = this.saved.xi.map((id) => RCB_SQUAD.find((p) => p.id === id)).filter((p): p is Player => !!p);
     if (xi.length === 11 && validateXi(xi).ok) this.xi = xi;
-    this.ui.setOptions({ batFirst: this.saved.batFirst, overs: this.saved.overs, difficulty: this.saved.difficulty });
+    this.ui.setOptions({ batFirst: this.saved.batFirst, overs: this.saved.overs, difficulty: this.saved.difficulty, venue: this.saved.venue, dew: this.saved.dew });
+    this.ui.setStars(this.saved.stars);
+    this.world.setVenue(this.saved.venue);
     this.sfx.setEnabled(this.saved.sound);
     this.ui.setSound(this.saved.sound);
     this.world.snapCamera();
@@ -137,7 +162,39 @@ export class Game {
   private startMatch(o: StartOptions) {
     this.sfx.unlock();
     const teams = { RCB: makeTeam('RCB', this.xi), CSK: makeTeam('CSK', defaultXi('CSK')) };
-    this.match = new Match({ overs: o.overs, difficulty: o.difficulty, battingFirst: o.batFirst ? 'RCB' : 'CSK', teams });
+    this.match = new Match({ overs: o.overs, difficulty: o.difficulty, battingFirst: o.batFirst ? 'RCB' : 'CSK', teams, venue: o.venue, dew: o.dew });
+    this.scenario = null;
+    this.difficulty = o.difficulty;
+    this.world.setVenue(o.venue);
+    this.beginMatch();
+  }
+
+  private difficulty: Difficulty = 'normal';
+
+  private startScenario(id: string) {
+    const sc = SCENARIOS.find((x) => x.id === id);
+    if (!sc) return;
+    this.sfx.unlock();
+    this.difficulty = this.saved.difficulty;
+    this.match = new Match(scenarioConfig(sc, this.difficulty));
+    this.scenario = sc;
+    this.world.setVenue(sc.venue);
+    this.beginMatch();
+    this.ui.toast(sc.title, sc.brief, 'plain', 3000);
+  }
+
+  private beginMatch() {
+    this.paused = false;
+    this.ui.showPause(false);
+    this.world.stopReplay();
+    this.world.stopTracking();
+    this.world.clearPlayers();
+    this.pending = null;
+    this.offer = null;
+    this.rv = null;
+    this.lastReview = null;
+    this.ui.reviewOffer(false);
+    this.ui.drsPanel(false);
     this.sim = null;
     this.lastOutcome = null;
     this.mainMatch = null;
@@ -147,12 +204,18 @@ export class Game {
     this.world.mode = 'live';
     this.ui.showHud(true);
     this.ui.banner(null);
-    this.ui.updateScore(this.match);
+    this.ui.updateScore(this.match!);
     this.sfx.cheer(0.5, 2);
     this.nextBall(true);
   }
 
   private toMenu() {
+    this.world.stopTracking();
+    this.ui.reviewOffer(false);
+    this.ui.drsPanel(false);
+    this.pending = null;
+    this.offer = null;
+    this.rv = null;
     this.paused = false;
     this.match = null;
     this.sim = null;
@@ -162,6 +225,7 @@ export class Game {
     this.world.mode = 'menu';
     this.ui.replay(false);
     this.ui.radar(false);
+    this.ui.setStars(this.saved.stars);
     this.ui.showMenu(this.xi, this.recordHtml());
   }
 
@@ -197,8 +261,9 @@ export class Game {
     const battingTeam = inn.battingTeam;
     const bowlingTeam = inn.bowlingTeam;
     if (this.userBats) {
-      const spec = nextAiDelivery(m, this.rng);
+      const spec = this.applyDebugSpec(nextAiDelivery(m, this.rng));
       this.ctx = makeBallContext(m, spec, this.rng, USER);
+      if (this.debugUmpire) this.ctx.umpire = this.debugUmpire;
       const dur = this.world.prepareBall(this.ctx, battingTeam, bowlingTeam, instant);
       this.world.mode = 'live';
       this.world.marker.group.visible = false;
@@ -221,6 +286,18 @@ export class Game {
       this.ui.showBowlPanel(bowler, kind, this.variation, 'aim', this.plan);
       this.setState('bowlAim');
     }
+  }
+
+  /** Test hook: replaces parts of the next delivery. */
+  private applyDebugSpec(spec: DeliverySpec): DeliverySpec {
+    const d = this.debugSpec;
+    if (!d) return spec;
+    const { aimX, aimOff, ...rest } = d;
+    Object.assign(spec, rest);
+    const m = this.match!;
+    if (aimX !== undefined) aimAtStumps(spec, aimX, m.conditions());
+    if (aimOff !== undefined) aimAtStumps(spec, -legSign(m.player(m.current.strikerId!).hand) * aimOff, m.conditions());
+    return spec;
   }
 
   private placeholderSpec(bowler: Player): DeliverySpec {
@@ -283,8 +360,10 @@ export class Game {
         accuracy: clamp(1 - Math.abs(pos - METER_CENTRE) / METER_CENTRE, 0, 1),
         overstep: pos >= METER_NOBALL,
       };
-      const spec = nextUserDelivery(m, input, this.rng);
+      const spec = this.applyDebugSpec(nextUserDelivery(m, input, this.rng));
       this.ctx = makeBallContext(m, spec, this.rng, USER, this.plan);
+      if (this.debugUmpire) this.ctx.umpire = this.debugUmpire;
+      if (this.debugAiTiming !== null) this.ctx.aiTimingErr = this.debugAiTiming;
       this.world.prepareBall(this.ctx, m.current.battingTeam, m.current.bowlingTeam, false);
       this.world.mode = 'live';
       this.world.marker.group.visible = false;
@@ -303,19 +382,34 @@ export class Game {
     this.setState('ball');
   }
 
+  private get homeTeam(): TeamId {
+    return VENUES[this.match?.config.venue ?? 'bengaluru'].home;
+  }
+
   private onBallDone() {
     const m = this.match!;
-    const sim = this.sim!;
-    const o = sim.outcome!;
+    const o = this.sim!.outcome!;
     this.lastOutcome = o;
-    const wasUserBatting = this.userBats;
-    const innBefore = m.current;
-    const strikerId = innBefore.strikerId!;
-    const bowlerId = innBefore.bowlerId!;
-    this.summary = m.applyBall(o.event);
-    this.ui.updateScore(m);
-    this.checkMilestones(innBefore, strikerId, bowlerId, wasUserBatting);
     this.ui.showRun('none', 0, false);
+    this.present(o);
+    const offer = reviewOffer(m, o);
+    if (offer) {
+      const userDecides = offer.team === USER;
+      this.pending = o;
+      this.offer = { ...offer, userDecides, aiChoice: !userDecides && aiWantsReview(offer.info, this.rng, m.reviewsLeft(offer.team)) };
+      this.offerTime = userDecides ? 9 : 1.6;
+      // The offer takes the place of the batting and bowling controls.
+      this.ui.setPanel('none');
+      this.setState('reviewOffer');
+      return;
+    }
+    this.settle(o, false);
+  }
+
+  /** Shows the on-field result of the ball: text, umpire signal, sound and timing bar. */
+  private present(o: BallOutcome) {
+    const m = this.match!;
+    const inn = m.current;
     const kind = o.wicket ? 'out' : o.six ? 'six' : o.four ? 'four' : 'plain';
     this.ui.toast(o.text, o.detail, kind, o.wicket || o.six || o.four ? 2200 : 1500);
     if (o.wicket) this.world.signal('out');
@@ -323,15 +417,125 @@ export class Game {
     else if (o.four) this.world.signal('four');
     else if (o.wide) this.world.signal('wide');
     else if (o.noBall) this.world.signal('noball');
-    if (wasUserBatting && o.shot) this.ui.timing(o.shot.timingNorm, o.shot.timing);
-    // Crowd: louder for the player's team.
-    if (o.wicket) this.sfx.cheer(wasUserBatting ? 0.45 : 1, 2.6);
-    else if (o.six) this.sfx.cheer(wasUserBatting ? 1 : 0.5, 3);
-    else if (o.four) this.sfx.cheer(wasUserBatting ? 0.75 : 0.4, 2.2);
-    this.wantReplay = (!!o.wicket || o.six) && this.world.canReplay;
+    if (inn.battingTeam === USER && o.shot) this.ui.timing(o.shot.timingNorm, o.shot.timing);
+    // The home crowd is louder for its own team.
+    const home = this.homeTeam;
+    if (o.wicket) this.sfx.cheer(inn.bowlingTeam === home ? 1 : 0.45, 2.6);
+    else if (o.six) this.sfx.cheer(inn.battingTeam === home ? 1 : 0.5, 3);
+    else if (o.four) this.sfx.cheer(inn.battingTeam === home ? 0.75 : 0.4, 2.2);
+    else if (o.review && !o.review.onFieldOut) this.sfx.ooh();
+  }
+
+  /** Applies the ball to the match and goes on to the result pause. */
+  private settle(o: BallOutcome, reviewed: boolean) {
+    const m = this.match!;
+    const innBefore = m.current;
+    const strikerId = innBefore.strikerId!;
+    const bowlerId = innBefore.bowlerId!;
+    const wasUserBatting = this.userBats;
+    const { summary } = settleBall(m, o, reviewed);
+    this.summary = summary;
+    this.pending = null;
+    this.offer = null;
+    this.ui.reviewOffer(false);
+    this.ui.updateScore(m);
+    this.checkMilestones(innBefore, strikerId, bowlerId, wasUserBatting);
+    const out = !!summary.wicket;
+    this.wantReplay = !reviewed && (out || o.six) && this.world.canReplay;
     this.pendingFreeHit = m.current.freeHit && !m.current.complete;
-    this.wait = o.wicket || o.six ? 1.7 : o.four ? 2.0 : 1.35;
+    this.wait = reviewed ? 1.9 : out || o.six ? 1.7 : o.four ? 2.0 : 1.35;
     this.setState('result');
+  }
+
+  /** The team that can review gives its answer. fromUser: the answer came from a tap or a key. */
+  private answerReview(yes: boolean, fromUser = false) {
+    const offer = this.offer;
+    const o = this.pending;
+    if (this.state !== 'reviewOffer' || !offer || !o) return;
+    if (fromUser && !offer.userDecides) return;
+    this.ui.reviewOffer(false);
+    if (!yes) return this.settle(o, false);
+    const result = reviewResult(offer.info);
+    const name = this.match!.team(offer.team).short;
+    this.ui.toast(`${name} REVIEW`, offer.info.kind === 'lbw' ? 'LBW' : 'Caught behind', 'plain', 1400);
+    this.sfx.cheer(0.35, 1.5);
+    let track: TrackingData | null = null;
+    if (offer.info.kind === 'lbw' && offer.info.lbw) {
+      track = trackingFrom(this.sim!.delivery, offer.info.lbw);
+      this.world.startTracking(track);
+    } else if (!this.world.startEdgeReplay()) {
+      // No recording to show: show the result after a short pause.
+    }
+    this.rv = { offer, result, track, hold: 0, edgeDone: false };
+    this.ui.setPanel('none');
+    this.ui.radar(false);
+    this.setState('review');
+  }
+
+  private stepReview(dt: number) {
+    const rv = this.rv!;
+    if (rv.track) {
+      if (!this.world.trackingDone) return;
+      this.world.stopTracking();
+      return this.finishReview();
+    }
+    if (this.world.replaying) return;
+    // After the edge replay, hold the decision on the screen.
+    rv.edgeDone = true;
+    rv.hold += dt;
+    if (rv.hold >= 1.8) this.finishReview();
+  }
+
+  private finishReview() {
+    const rv = this.rv!;
+    const o = this.pending!;
+    const m = this.match!;
+    const r = rv.result;
+    const team = rv.offer.team;
+    this.lastReview = { kind: rv.offer.info.kind, team, out: r.out, overturned: r.overturned, umpiresCall: r.umpiresCall };
+    this.rv = null;
+    this.ui.drsPanel(false);
+    this.ui.edgeGraph(false);
+    const inn = m.current;
+    const keep = r.retained ? `${m.team(team).short} keep the review` : `${m.team(team).short} lose the review`;
+    if (r.overturned) {
+      this.ui.toast(r.out ? 'OUT!' : 'NOT OUT', `Decision changed · ${keep}`, r.out ? 'out' : 'plain', 2400);
+      if (r.out) {
+        this.world.signal('out');
+        this.world.celebrate();
+      }
+      this.sfx.cheer((r.out ? inn.bowlingTeam : inn.battingTeam) === this.homeTeam ? 1 : 0.5, 2.6);
+    } else {
+      this.ui.toast(r.out ? 'OUT' : 'NOT OUT', `${r.umpiresCall ? "Umpire's call" : 'Decision stays'} · ${keep}`, r.out ? 'out' : 'plain', 2400);
+      this.sfx.ooh();
+    }
+    this.settle(o, true);
+  }
+
+  private drsRows(): { head: string; rows: DrsRow[]; decision: string; tone: DrsRow['tone'] } | null {
+    const rv = this.rv;
+    if (!rv) return null;
+    const info = rv.offer.info;
+    const head = `${this.match!.team(rv.offer.team).short} REVIEW · ${info.kind === 'lbw' ? 'LBW' : 'CAUGHT BEHIND'}`;
+    const rows: DrsRow[] = [{ label: 'On-field decision', value: info.onFieldOut ? 'OUT' : 'NOT OUT', tone: 'plain' }];
+    const r = rv.result;
+    const final = { decision: r.umpiresCall ? `UMPIRE'S CALL: ${r.out ? 'OUT' : 'NOT OUT'}` : r.out ? 'OUT' : 'NOT OUT', tone: (r.umpiresCall ? 'call' : r.out ? 'out' : 'notOut') as DrsRow['tone'] };
+    if (rv.track && info.lbw) {
+      const t = this.world.trackingTime;
+      const c = info.lbw;
+      const tones = rv.track.tones;
+      const pv = { inLine: 'IN LINE', outsideOff: 'OUTSIDE OFF', outsideLeg: 'OUTSIDE LEG', fullToss: 'FULL TOSS' }[c.pitchVerdict];
+      const iv = c.impactVerdict === 'outsideOff' && !c.shotOffered ? 'OUTSIDE OFF · NO SHOT' : { inLine: 'IN LINE', umpiresCall: "UMPIRE'S CALL", outsideOff: 'OUTSIDE OFF', outsideLeg: 'OUTSIDE LEG' }[c.impactVerdict];
+      const wv = { hitting: 'HITTING', umpiresCall: "UMPIRE'S CALL", missing: 'MISSING' }[c.wicketsVerdict];
+      if (t >= TRACK.pitchRow) rows.push({ label: 'Pitching', value: pv, tone: tones.pitch });
+      if (t >= TRACK.impactRow) rows.push({ label: 'Impact', value: iv, tone: tones.impact });
+      if (t >= TRACK.wicketsRow) rows.push({ label: 'Wickets', value: wv, tone: tones.wickets });
+      return { head, rows, ...(t >= TRACK.decision ? final : { decision: '', tone: 'plain' }) };
+    }
+    const e = this.world.edgeProgress();
+    const seen = rv.edgeDone || (!!e && e.k >= e.pass + 0.04);
+    rows.push({ label: 'Edge detection', value: seen ? (info.edge ? 'SPIKE: BAT INVOLVED' : 'NO SPIKE') : 'CHECKING', tone: seen ? (info.edge ? 'out' : 'notOut') : 'plain' });
+    return { head, rows, ...(rv.edgeDone ? final : { decision: '', tone: 'plain' }) };
   }
 
   private afterResult() {
@@ -370,6 +574,19 @@ export class Game {
     const m = this.match!;
     const res = m.result()!;
     this.ui.radar(false);
+    if (this.scenario) {
+      const sc = this.scenario;
+      const score = scoreScenario(sc, m);
+      const best = Math.max(score.stars, this.saved.stars[sc.id] ?? 0);
+      this.saved.stars[sc.id] = best;
+      saveSaved(this.saved);
+      this.ui.setStars(this.saved.stars);
+      this.setState('end');
+      this.sfx.cheer(score.won ? 1 : 0.4, 3);
+      if (score.won) this.world.stadium.excite(1);
+      this.ui.showScenarioResult(m, sc, score, best);
+      return;
+    }
     // Test hook: ?tie forces one super over.
     if (res.winner === 'tie' || (this.forceTie && this.superRound === 0)) {
       // A tie goes to a super over (also a tied super over).
@@ -392,7 +609,7 @@ export class Game {
     if (!this.mainMatch) this.mainMatch = prev;
     this.superRound++;
     // The team that batted second bats first in the super over.
-    this.match = new Match({ overs: 1, maxWickets: 2, difficulty: prev.config.difficulty, battingFirst: prev.innings[1].battingTeam, teams: prev.config.teams });
+    this.match = new Match({ overs: 1, maxWickets: 2, difficulty: prev.config.difficulty, battingFirst: prev.innings[1].battingTeam, teams: prev.config.teams, venue: prev.config.venue, dew: prev.config.dew });
     this.sim = null;
     this.plan = 'balanced';
     this.ui.showHud(true);
@@ -589,6 +806,11 @@ export class Game {
       else if (this.state === 'replay') this.world.stopReplay();
       return;
     }
+    if (this.state === 'reviewOffer') {
+      if (key === 'd') this.answerReview(true, true);
+      else if (key === 'a') this.answerReview(false, true);
+      return;
+    }
     if (key === 'z') this.setShotType('defend');
     else if (key === 'x') this.setShotType('ground');
     else if (key === 'c') this.setShotType('loft');
@@ -676,6 +898,15 @@ export class Game {
           } else this.afterResult();
         }
         break;
+      case 'reviewOffer':
+        this.offerTime -= dt;
+        if (this.offer && !this.offer.userDecides) {
+          if (this.stateT >= 1.4) this.answerReview(this.offer.aiChoice);
+        } else if (this.offerTime <= 0) this.answerReview(false);
+        break;
+      case 'review':
+        if (this.rv) this.stepReview(dt);
+        break;
       case 'replay':
         if (!this.world.replaying) {
           this.ui.replay(false);
@@ -745,8 +976,25 @@ export class Game {
     if (this.state === 'ball' && this.userBats && sim) this.ui.showRun(sim.runHint(), sim.runsDone, sim.running);
     else if (this.state !== 'result') this.ui.showRun('none', 0, false);
     if (this.state === 'bowlMeter') this.ui.setMeter(this.meterPos());
+    // Review offer and DRS panel.
+    if (this.state === 'reviewOffer' && this.offer) {
+      const o = this.offer;
+      const m = this.match!;
+      const kind = o.info.kind === 'lbw' ? 'LBW' : 'Caught behind';
+      const left = m.reviewsLeft(o.team);
+      const name = m.team(o.team).short;
+      const title = o.info.onFieldOut ? `OUT · ${kind}` : `NOT OUT · ${kind}`;
+      const sub = o.userDecides ? `Review the decision? ${name} have ${left} review${left === 1 ? '' : 's'} left.` : `${name} think about a review…`;
+      this.ui.reviewOffer(true, title, sub, o.userDecides ? this.offerTime / 9 : 1, o.userDecides);
+    }
+    const d = this.state === 'review' ? this.drsRows() : null;
+    if (d) {
+      this.ui.drsPanel(true, d.head, d.rows, d.decision, d.tone);
+      const e = this.world.edgeProgress();
+      if (e) this.ui.edgeGraph(true, e.k, e.pass, this.rv!.offer.info.edge);
+    } else if (this.state !== 'review') this.ui.drsPanel(false);
     // Field map.
-    const live = this.match && this.ctx && this.state !== 'menu' && this.state !== 'end' && this.state !== 'break' && this.state !== 'tie' && this.state !== 'replay';
+    const live = this.match && this.ctx && this.state !== 'menu' && this.state !== 'end' && this.state !== 'break' && this.state !== 'tie' && this.state !== 'replay' && this.state !== 'review';
     if (live && this.ctx) {
       const c = this.ctx;
       const play = !!sim && sim.hasContact;
@@ -783,6 +1031,14 @@ export class Game {
       ballDist: sim ? sim.ballDist : null,
       innings: m ? m.inningsNumber : 0,
       superOver: this.superRound,
+      scenario: this.scenario?.id ?? null,
+      venue: m?.config.venue ?? null,
+      dew: m ? m.conditions().dew : false,
+      reviews: inn ? { ...inn.reviews } : null,
+      offer: this.offer ? { team: this.offer.team, kind: this.offer.info.kind, onFieldOut: this.offer.info.onFieldOut, userDecides: this.offer.userDecides } : null,
+      lastReview: this.lastReview,
+      trackingTime: this.world.trackingTime,
+      stars: { ...this.saved.stars },
       fieldPlan: this.plan,
       score: inn?.score ?? 0,
       wickets: inn?.wickets ?? 0,

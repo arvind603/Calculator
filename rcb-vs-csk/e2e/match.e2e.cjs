@@ -190,7 +190,7 @@ function fail(msg) {
     }
     const so = await page.evaluate(() => ({ info: window.__game.info(), text: document.querySelector('.result-line')?.textContent ?? '', sub: document.querySelector('.screen p.sub')?.textContent ?? '' }));
     if (!sawTie) fail('tie screen did not show');
-    if (so.info.superOver !== 1) fail('super over was not played');
+    if (!(so.info.superOver >= 1)) fail('super over was not played');
     if (!/won the super over/.test(so.text)) fail(`super over result text is wrong: "${so.text}"`);
     if (!/Super over:/.test(so.sub)) fail('super over scores are not on the result screen');
     if (so.info.legalBalls > 6 || so.info.wickets > 2) fail(`super over limits are wrong (${so.info.legalBalls} balls, ${so.info.wickets} wickets)`);

@@ -5,8 +5,9 @@ import { AVERAGE_PLAYER, EXPERT_PLAYER, GOOD_PLAYER, playMatch, type BotProfile 
 import type { MatchConfig } from '../src/sim/match';
 import { defaultXi, makeTeam } from '../src/sim/squads';
 import type { Difficulty, OversOption } from '../src/sim/types';
+import type { VenueId } from '../src/sim/venue';
 
-function run(label: string, bot: BotProfile, overs: OversOption, difficulty: Difficulty, n: number) {
+function run(label: string, bot: BotProfile, overs: OversOption, difficulty: Difficulty, n: number, venue?: VenueId) {
   const user = { runs: 0, balls: 0, wkts: 0, fours: 0, sixes: 0, dots: 0, inns: 0 };
   const ai = { runs: 0, balls: 0, wkts: 0, fours: 0, sixes: 0, dots: 0, inns: 0 };
   const kinds: Record<string, number> = {};
@@ -17,6 +18,8 @@ function run(label: string, bot: BotProfile, overs: OversOption, difficulty: Dif
       overs,
       difficulty,
       battingFirst: seed % 2 ? 'RCB' : 'CSK',
+      venue,
+      dew: !!venue,
       teams: { RCB: makeTeam('RCB', defaultXi('RCB')), CSK: makeTeam('CSK', defaultXi('CSK')) },
     };
     const m = playMatch(config, 'RCB', bot, seed * 7919);
@@ -39,7 +42,7 @@ function run(label: string, bot: BotProfile, overs: OversOption, difficulty: Dif
   const line = (name: string, t: typeof user) =>
     `${name}: ${((t.runs * 6) / t.balls).toFixed(2)} rpo, avg score ${(t.runs / t.inns).toFixed(0)}, wkts/inn ${(t.wkts / t.inns).toFixed(1)}, ` +
     `4s ${((t.fours * 100) / t.balls).toFixed(1)}%, 6s ${((t.sixes * 100) / t.balls).toFixed(1)}%, dots ${((t.dots * 100) / t.balls).toFixed(0)}%`;
-  console.log(`\n=== ${label} | ${overs} overs | ${difficulty} | ${n} matches ===`);
+  console.log(`\n=== ${label} | ${overs} overs | ${difficulty} | ${venue ?? 'neutral'} | ${n} matches ===`);
   console.log(line('  Player bats ', user));
   console.log(line('  Computer bats', ai));
   console.log(`  Player wins ${((wins * 100) / n).toFixed(0)}% | extras/match ${(extras / n).toFixed(1)}`);
@@ -50,6 +53,10 @@ describe('balance', () => {
   it('prints run rates', () => {
     run('good player', GOOD_PLAYER, 5, 'normal', 150);
     run('good player', GOOD_PLAYER, 20, 'normal', 40);
+    run('good player', GOOD_PLAYER, 20, 'normal', 40, 'bengaluru');
+    run('good player', GOOD_PLAYER, 20, 'normal', 40, 'chennai');
+    run('good player', GOOD_PLAYER, 5, 'normal', 150, 'bengaluru');
+    run('good player', GOOD_PLAYER, 5, 'normal', 150, 'chennai');
     run('average player', AVERAGE_PLAYER, 5, 'normal', 150);
     run('expert player', EXPERT_PLAYER, 5, 'normal', 150);
     run('good player', GOOD_PLAYER, 5, 'easy', 150);

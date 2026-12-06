@@ -17,9 +17,9 @@ npm run preview    # serve the production build
 ## Tests
 
 ```
-npm test           # unit tests for the simulation (59 tests)
+npm test           # unit tests for the simulation (88 tests)
 npm run balance    # balance check: a bot plays many matches and prints runs per over
-npm run e2e        # headless browser test: a full 2-over match, then a super over
+npm run e2e        # headless browser tests: full matches, a super over, DRS reviews, scenarios
 npm run screenshots  # saves screenshots at 390 x 780 and 1280 x 720 in e2e/out
 ```
 
@@ -42,15 +42,23 @@ Bowling
 - The dark red end of the meter is a no-ball.
 - Select the field: Attack, Balanced or Defend. The fielders move at once.
 
+Reviews: D = review, A = accept.
+
 Other: P or Esc = pause, M = sound.
 
 ## Features
+
+- **Grounds.** Bengaluru has short boundaries and a flat pitch: high scores. Chennai has a big ground and a slow, dry pitch: spin turns more, the ball comes on slower and lower. Each ground has its own crowd colours.
+- **Dew.** With dew on, the ball gets wet in the second innings. Spin and swing drop, the bowlers lose some control, and the ball runs faster on the grass. Chasing is easier, so the choice to bat or bowl first matters.
+- **LBW from the ball path.** The game finds where the ball hits the pad and where it would go. The on-field umpire makes a decision with a small error.
+- **DRS reviews.** After an appeal for LBW or a catch behind, the team that the decision goes against can review it. Each team has 2 reviews in each innings (1 in a super over). LBW reviews show ball tracking (pitching, impact, wickets, with umpire's call). Catch-behind reviews show a slow replay with edge detection. The computer captain also reviews.
+- **Scenarios.** 7 short challenges from real match positions (last-over finish, two-over chase, tail-end hero, super over, defend 12, death overs, spin squeeze). A win gives one star, and each extra goal gives one more. Your best stars are saved.
 
 - Field map (top right): fielders, batters and the ball. Use it to find the gaps.
 - Field settings for your bowling. The computer's captain also changes the field with the match situation.
 - A tied match goes to a super over (one over each, two wickets).
 - Milestone notices: fifty, hundred, hat-trick.
-- Your settings, your XI and your records stay in the browser (local storage).
+- Your settings, your XI, your records and your scenario stars stay in the browser (local storage).
 
 ## Structure
 
@@ -64,6 +72,9 @@ src/sim/     Match simulation. No rendering or DOM code. Fully unit-tested.
   ai.ts        Computer batting, bowling and captaincy
   field.ts     Ground geometry and field settings
   squads.ts    IPL 2026 squads
+  venue.ts     Grounds and conditions (dew)
+  drs.ts       LBW criteria, on-field umpire, reviews
+  scenarios.ts Scenario mode
   autoplay.ts  Bot player for tests and the balance check
 src/render/  Three.js scene: stadium, player figures, poses, effects, cameras, replays
 src/game/    Game flow, input, sound and saved records

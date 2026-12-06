@@ -123,6 +123,64 @@ async function capture(browser, url, name, w, h, out) {
   await shot('15-match-result');
   await page.evaluate(() => document.querySelector('.screen').scrollTo(0, 99999));
   await shot('16-match-result-bottom');
+
+  // DRS: ball tracking and edge detection (test hooks force the appeal and the decision).
+  await page.goto(url + '?test=1');
+  await page.waitForFunction(() => window.__game && window.__game.info().state === 'menu');
+  await page.click('[data-opt="venue:chennai"]');
+  await shot('17-menu-chennai');
+  await page.click('[data-opt="overs:5"]');
+  await page.click('[data-opt="first:bat"]');
+  await page.click('[data-act="start"]');
+  const drsBall = async (spec, type) => {
+    await page.click(`[data-shot="${type}"]`);
+    await page.evaluate((sp) => {
+      const g = window.__game;
+      g.timeScale = 3;
+      g.debugUmpire = 'out';
+      g.debugSpec = sp;
+      window.__tapped = -1;
+      g.onStep = () => {
+        const i = g.info();
+        if (i.state === 'ball' && i.canSwing && i.ballDist < 7.5 && window.__tapped !== i.ballsBowled) {
+          window.__tapped = i.ballsBowled;
+          document.getElementById('scene').dispatchEvent(new PointerEvent('pointerdown', { clientX: i.batter.x, clientY: i.batter.y + i.labelRadius, pointerId: 1, bubbles: true }));
+        }
+      };
+    }, spec);
+    for (let n = 0; n < 600; n++) {
+      const i = await info();
+      if (i.state === 'reviewOffer' && i.offer && i.offer.userDecides) return i.offer.kind;
+      await page.waitForTimeout(80);
+    }
+    return null;
+  };
+  const lbwKind = await drsBall({ kind: 'pace', variation: 'stock', length: 4.2, aimX: 0, swing: 0, cut: 0, noBall: false }, 'defend');
+  if (lbwKind) {
+    await page.click('[data-act="reviewYes"]');
+    for (const [t, n] of [[1.6, '18-drs-tracking-high'], [4.8, '19-drs-tracking-low'], [5.6, '20-drs-decision']]) {
+      await until((x) => window.__game.info().trackingTime >= x, t);
+      await scale(0);
+      await page.waitForTimeout(250);
+      await shot(n);
+      await scale(3);
+    }
+    await until(() => window.__game.info().state !== 'review');
+  }
+  let edgeKind = null;
+  for (let k = 0; k < 4 && edgeKind !== 'caughtBehind'; k++) {
+    edgeKind = await drsBall({ kind: 'pace', variation: 'stock', length: 5.5, aimOff: 0.33, swing: 0, cut: 0, noBall: false }, 'ground');
+    if (edgeKind !== 'caughtBehind') await page.click('[data-act="reviewNo"]');
+  }
+  if (edgeKind === 'caughtBehind') {
+    await scale(1);
+    await page.click('[data-act="reviewYes"]');
+    await page.waitForTimeout(3600);
+    await scale(0);
+    await page.waitForTimeout(250);
+    await shot('21-drs-edge');
+    await scale(3);
+  }
   if (errors.length) console.log(name, 'console errors:', errors);
   await page.close();
 }

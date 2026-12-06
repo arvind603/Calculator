@@ -220,3 +220,54 @@ table.sc tr.tot td { font-weight: 800; border-bottom: 0; padding-top: 7px; font-
 .record b { color: #fff; }
 @media (max-height: 520px) { .radar { width: 84px; height: 84px; } .speed { top: calc(144px + var(--sat)); } }
 @media (min-width: 900px) { .radar { width: 132px; height: 132px; } .speed { top: calc(194px + var(--sat)); } }
+
+/* ---------- Venue, scenarios, DRS ---------- */
+.note { margin: 8px 0 8px; font-size: 12px; color: var(--dim); line-height: 1.45; }
+.dewnote { color: #9fd8ff; text-align: center; margin: 0; }
+.cta .cta-sub { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; opacity: 0.8; }
+.sb-foot { margin-top: 3px; font-size: 10px; color: var(--dim); font-weight: 700; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.sb .tag.dew { background: #1f6fb2; }
+.stars { color: #ffd34d; letter-spacing: 1px; white-space: nowrap; }
+.stars i { font-style: normal; color: rgba(255, 255, 255, 0.22); }
+.big-stars { text-align: center; font-size: 40px; line-height: 1; }
+.sc-list { display: grid; gap: 8px; }
+@media (min-width: 720px) { .sc-list { grid-template-columns: 1fr 1fr; } }
+.sc-card { pointer-events: auto; text-align: left; display: flex; flex-direction: column; gap: 5px; padding: 11px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.sc-card:active { transform: scale(0.99); }
+.sc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: 15px; }
+.sc-brief { font-size: 13px; color: #dfe3ec; line-height: 1.4; }
+.sc-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.sc-tags .badge { margin: 0; font-size: 10px; padding: 1px 6px; }
+.badge.bat { background: var(--rcb); }
+.badge.bowl { background: #1f9d62; }
+.sc-goals { font-size: 11px; color: var(--dim); line-height: 1.4; }
+ul.goals { list-style: none; margin: 0 auto; padding: 0; display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+ul.goals li.ok { color: #ffd34d; }
+ul.goals li.no { color: var(--dim); }
+
+.offer { pointer-events: auto !important; z-index: 5; position: absolute; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); width: min(360px, 92vw);
+  background: rgba(8, 10, 20, 0.94); border: 1px solid var(--line); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.offer-title { font-size: 20px; font-weight: 900; text-align: center; letter-spacing: 0.02em; }
+.offer-sub { font-size: 12px; color: var(--dim); text-align: center; }
+.offer-row { display: flex; gap: 8px; }
+.offer-row > * { flex: 1; }
+.offer.ai .offer-row { display: none; }
+.offer-clock { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.offer-clock i { display: block; height: 100%; background: var(--warn); transform-origin: left center; }
+
+.drs { z-index: 5; position: absolute; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); width: min(340px, 92vw); background: rgba(4, 8, 20, 0.92); border: 1px solid rgba(120, 170, 255, 0.35); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.drs-head { font-size: 11px; font-weight: 900; letter-spacing: 0.16em; color: #9fc3ff; text-align: center; }
+.drs-rows { display: grid; gap: 4px; }
+.drs-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; animation: drsIn 0.25s ease-out; }
+.drs-row b { padding: 2px 8px; border-radius: 6px; font-size: 12px; letter-spacing: 0.04em; }
+.drs-row b.out { background: #c62828; }
+.drs-row b.notOut { background: #1f9d62; }
+.drs-row b.call { background: #b7791f; }
+.drs-row b.plain { background: rgba(255, 255, 255, 0.12); }
+.edge { width: 100%; height: auto; border-radius: 8px; }
+.drs-decision { text-align: center; font-size: 22px; font-weight: 900; font-style: italic; min-height: 26px; }
+.drs-decision.out { color: #ff6b6b; }
+.drs-decision.notOut { color: #7dffb0; }
+.drs-decision.call { color: #ffd27f; }
+@keyframes drsIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .drs-row { animation: none; } }

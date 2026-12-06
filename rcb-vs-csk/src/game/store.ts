@@ -1,4 +1,5 @@
 import type { Difficulty, OversOption } from '../sim/types';
+import type { VenueId } from '../sim/venue';
 
 // Saved settings and records. Browser storage can be missing or blocked, so every access is guarded.
 
@@ -27,6 +28,10 @@ export interface Saved {
   sound: boolean;
   xi: string[];
   records: Records;
+  venue: VenueId;
+  dew: boolean;
+  /** Best stars for each scenario id. */
+  stars: Record<string, number>;
 }
 
 export const emptyRecords = (): Records => ({
@@ -44,12 +49,12 @@ export const emptyRecords = (): Records => ({
   sixes: 0,
 });
 
-const DEFAULTS: Saved = { batFirst: true, overs: 5, difficulty: 'normal', sound: true, xi: [], records: emptyRecords() };
+const DEFAULTS: Saved = { batFirst: true, overs: 5, difficulty: 'normal', sound: true, xi: [], records: emptyRecords(), venue: 'bengaluru', dew: true, stars: {} };
 
 export function loadSaved(): Saved {
   try {
     const raw = window.localStorage.getItem(KEY);
-    if (!raw) return { ...DEFAULTS, records: emptyRecords() };
+    if (!raw) return { ...DEFAULTS, records: emptyRecords(), stars: {} };
     const p = JSON.parse(raw) as Partial<Saved>;
     return {
       batFirst: typeof p.batFirst === 'boolean' ? p.batFirst : DEFAULTS.batFirst,
@@ -58,9 +63,12 @@ export function loadSaved(): Saved {
       sound: typeof p.sound === 'boolean' ? p.sound : true,
       xi: Array.isArray(p.xi) ? p.xi.filter((x) => typeof x === 'string') : [],
       records: { ...emptyRecords(), ...(p.records ?? {}) },
+      venue: p.venue === 'chennai' ? 'chennai' : 'bengaluru',
+      dew: typeof p.dew === 'boolean' ? p.dew : true,
+      stars: p.stars && typeof p.stars === 'object' ? Object.fromEntries(Object.entries(p.stars).filter(([, v]) => typeof v === 'number' && v >= 0 && v <= 3)) : {},
     };
   } catch {
-    return { ...DEFAULTS, records: emptyRecords() };
+    return { ...DEFAULTS, records: emptyRecords(), stars: {} };
   }
 }
 

@@ -4,6 +4,8 @@ import { Match, maxOversPerBowler } from '../sim/match';
 import type { ShotType, TimingClass } from '../sim/shot';
 import type { FieldPlan } from '../sim/field';
 import { MAX_OVERSEAS, RCB_SQUAD, validateXi } from '../sim/squads';
+import { SCENARIOS, goalText, type Scenario, type ScenarioScore } from '../sim/scenarios';
+import { VENUES, type VenueId } from '../sim/venue';
 import type { BowlKind, Difficulty, Hand, OversOption, Player, TeamId } from '../sim/types';
 import { scorecard } from './scorecard';
 
@@ -11,6 +13,14 @@ export interface StartOptions {
   batFirst: boolean;
   overs: OversOption;
   difficulty: Difficulty;
+  venue: VenueId;
+  dew: boolean;
+}
+
+export interface DrsRow {
+  label: string;
+  value: string;
+  tone: 'out' | 'notOut' | 'call' | 'plain';
 }
 
 export interface UIHandlers {
@@ -26,6 +36,9 @@ export interface UIHandlers {
   variation(v: Variation): void;
   fieldPlan(p: FieldPlan): void;
   superOver(): void;
+  scenario(id: string): void;
+  openScenarios(): void;
+  review(yes: boolean): void;
   options(o: StartOptions): void;
   bowl(): void;
   next(): void;
@@ -58,7 +71,8 @@ export class UI {
   private toastTimer = 0;
   private timingTimer = 0;
   private speedTimer = 0;
-  private opts: StartOptions = { batFirst: true, overs: 5, difficulty: 'normal' };
+  private opts: StartOptions = { batFirst: true, overs: 5, difficulty: 'normal', venue: 'bengaluru', dew: true };
+  private stars: Record<string, number> = {};
   private soundOn = true;
   private xi: Player[] = [];
   private xiSel: string | null = null;
@@ -85,6 +99,21 @@ export class UI {
       </div>
       <div class="banner hidden" data-q="banner"></div>
       <div class="replay-tag hidden" data-q="replay">REPLAY</div>
+      <div class="offer hidden" data-q="offer">
+        <div class="offer-title" data-q="offerTitle"></div>
+        <div class="offer-sub" data-q="offerSub"></div>
+        <div class="offer-row">
+          <button class="cta" data-act="reviewYes">REVIEW</button>
+          <button class="ghost" data-act="reviewNo" data-q="offerNo">ACCEPT</button>
+        </div>
+        <div class="offer-clock"><i data-q="offerClock"></i></div>
+      </div>
+      <div class="drs hidden" data-q="drs">
+        <div class="drs-head" data-q="drsHead">DECISION REVIEW</div>
+        <div class="drs-rows" data-q="drsRows"></div>
+        <canvas class="edge hidden" data-q="edge" width="300" height="84" aria-label="Edge detection"></canvas>
+        <div class="drs-decision" data-q="drsDecision"></div>
+      </div>
       <button class="skip hidden" data-act="skip" data-q="skip">Skip</button>
       <canvas class="radar hidden" data-q="radar" width="208" height="208" aria-label="Field map"></canvas>
       <div class="mile" data-q="mile"></div>
@@ -127,13 +156,14 @@ export class UI {
   // ---------- Events ----------
 
   private onClick(e: Event) {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-shot],[data-var],[data-plan],[data-opt],[data-pl],[data-bowler],[data-tab]');
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-shot],[data-var],[data-plan],[data-opt],[data-pl],[data-bowler],[data-tab],[data-scenario]');
     if (!t) return;
     const d = t.dataset;
     if (d.act !== 'run') this.h.uiClick();
     if (d.shot) return this.h.shotType(d.shot as ShotType);
     if (d.var) return this.h.variation(d.var as Variation);
     if (d.plan) return this.h.fieldPlan(d.plan as FieldPlan);
+    if (d.scenario) return this.h.scenario(d.scenario);
     if (d.bowler) return this.h.pickBowler(d.bowler);
     if (d.pl) return this.xiTap(d.pl);
     if (d.tab) return this.showTab(Number(d.tab));
@@ -142,6 +172,12 @@ export class UI {
       if (k === 'first') this.opts.batFirst = v === 'bat';
       if (k === 'overs') this.opts.overs = Number(v) as OversOption;
       if (k === 'diff') this.opts.difficulty = v as Difficulty;
+      if (k === 'venue') {
+        this.opts.venue = v as VenueId;
+        const note = this.screen?.querySelector<HTMLElement>('[data-venuenote]');
+        if (note) note.textContent = VENUES[this.opts.venue].note;
+      }
+      if (k === 'dew') this.opts.dew = v === 'on';
       t.parentElement!.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b === t));
       this.h.options({ ...this.opts });
       return;
@@ -182,6 +218,14 @@ export class UI {
         return this.h.skipReplay();
       case 'superover':
         return this.h.superOver();
+      case 'scenarios':
+        return this.h.openScenarios();
+      case 'menu':
+        return this.h.quit();
+      case 'reviewYes':
+        return this.h.review(true);
+      case 'reviewNo':
+        return this.h.review(false);
     }
   }
 
@@ -239,6 +283,17 @@ export class UI {
       <div class="card"><h3>Overs per side</h3>
         <div class="opts">${[2, 5, 10, 20].map((n) => `<button data-opt="overs:${n}" ${sel(o.overs === n)}>${n}</button>`).join('')}</div>
       </div>
+      <div class="card"><h3>Ground</h3>
+        <div class="opts">
+          <button data-opt="venue:bengaluru" ${sel(o.venue === 'bengaluru')}>Bengaluru<small>RCB home</small></button>
+          <button data-opt="venue:chennai" ${sel(o.venue === 'chennai')}>Chennai<small>CSK home</small></button>
+        </div>
+        <p class="note" data-venuenote>${esc(VENUES[o.venue].note)}</p>
+        <div class="opts">
+          <button data-opt="dew:on" ${sel(o.dew)}>Dew<small>wet ball in innings 2</small></button>
+          <button data-opt="dew:off" ${sel(!o.dew)}>No dew<small>dry night</small></button>
+        </div>
+      </div>
       <div class="card"><h3>Difficulty</h3>
         <div class="opts">
           <button data-opt="diff:easy" ${sel(o.difficulty === 'easy')}>Easy<small>wide timing</small></button>
@@ -247,6 +302,7 @@ export class UI {
         </div>
       </div>
       <button class="cta" data-act="start">START MATCH</button>
+      <button class="cta gold" data-act="scenarios">SCENARIOS<small class="cta-sub">${this.starTotal()} of ${SCENARIOS.length * 3} stars</small></button>
       ${this.record ? `<div class="card record"><h3>Your record</h3>${this.record}</div>` : ''}
       <div class="row">
         <button class="ghost" data-act="xi">Change RCB XI</button>
@@ -255,6 +311,137 @@ export class UI {
       </div>
     </div></div>`),
     );
+  }
+
+  setStars(stars: Record<string, number>) {
+    this.stars = { ...stars };
+  }
+
+  private starTotal(): number {
+    return SCENARIOS.reduce((n, sc) => n + (this.stars[sc.id] ?? 0), 0);
+  }
+
+  private starText(n: number): string {
+    return `<span class="stars" aria-label="${n} of 3 stars">${'★'.repeat(n)}<i>${'★'.repeat(3 - n)}</i></span>`;
+  }
+
+  // ---------- Scenarios ----------
+
+  showScenarios() {
+    this.hud.classList.add('hidden');
+    this.setSheet(null);
+    const cards = SCENARIOS.map((sc) => {
+      const v = VENUES[sc.venue];
+      const n = this.stars[sc.id] ?? 0;
+      return `<button class="sc-card" data-scenario="${sc.id}">
+        <span class="sc-top"><b>${esc(sc.title)}</b>${this.starText(n)}</span>
+        <span class="sc-brief">${esc(sc.brief)}</span>
+        <span class="sc-tags"><span class="badge ${sc.role}">${sc.role === 'bat' ? 'YOU BAT' : 'YOU BOWL'}</span><span class="badge">${esc(v.name)}</span>${sc.dew ? '<span class="badge">DEW</span>' : ''}</span>
+        <span class="sc-goals">★ Win · ★ ${esc(goalText(sc.goals[0]))} · ★ ${esc(goalText(sc.goals[1]))}</span>
+      </button>`;
+    }).join('');
+    this.setScreen(
+      el(`<div class="screen solid top"><div class="inner">
+        <h2 class="head">Scenarios</h2>
+        <p class="sub">Finish the match from a real-life position. A win gives one star. Each goal gives one more star. Difficulty: ${this.opts.difficulty}.</p>
+        <div class="sc-list">${cards}</div>
+        <button class="ghost" data-act="menu">Back to menu</button>
+      </div></div>`),
+    );
+  }
+
+  showScenarioResult(match: Match, sc: Scenario, score: ScenarioScore, best: number) {
+    this.hud.classList.add('hidden');
+    this.setSheet(null);
+    this.tabs = [scorecard(match, match.innings[0])];
+    const res = match.result()!;
+    const goal = (ok: boolean, text: string) => `<li class="${ok ? 'ok' : 'no'}">${ok ? '★' : '☆'} ${esc(text)}</li>`;
+    this.setScreen(
+      el(`<div class="screen solid top"><div class="inner">
+        <h2 class="head">${esc(sc.title)}</h2>
+        <div class="result-line ${score.won ? 'win' : 'lose'}">${score.won ? 'Scenario complete' : 'Scenario failed'}</div>
+        <div class="big-stars">${this.starText(score.stars)}</div>
+        <p class="sub">${esc(res.text)}. Your best: ${best} star${best === 1 ? '' : 's'}.</p>
+        <ul class="goals">${goal(score.won, 'Win the match')}${goal(score.won && score.goals[0], goalText(sc.goals[0]))}${goal(score.won && score.goals[1], goalText(sc.goals[1]))}</ul>
+        <div class="row">
+          <button class="cta" data-scenario="${sc.id}">TRY AGAIN</button>
+          <button class="cta gold" data-act="scenarios">SCENARIOS</button>
+        </div>
+        <div data-tabhost>${this.tabs[0]}</div>
+        <button class="ghost" data-act="menu">Back to menu</button>
+      </div></div>`),
+    );
+  }
+
+  // ---------- DRS ----------
+
+  /** The offer to review. clock: the part of the time that is left (1 to 0). */
+  reviewOffer(show: boolean, title = '', sub = '', clock = 1, userDecides = true) {
+    this.q.offer.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.q.timing.classList.remove('show');
+    this.q.offerTitle.textContent = title;
+    this.q.offerSub.textContent = sub;
+    this.q.offer.classList.toggle('ai', !userDecides);
+    this.q.offerClock.style.transform = `scaleX(${Math.max(0, clock)})`;
+  }
+
+  drsPanel(show: boolean, head = '', rows: DrsRow[] = [], decision = '', tone: DrsRow['tone'] = 'plain') {
+    this.q.drs.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.q.drsHead.textContent = head;
+    const html = rows.map((r) => `<div class="drs-row"><span>${esc(r.label)}</span><b class="${r.tone}">${esc(r.value)}</b></div>`).join('');
+    if (this.q.drsRows.innerHTML !== html) this.q.drsRows.innerHTML = html;
+    this.q.drsDecision.textContent = decision;
+    this.q.drsDecision.className = `drs-decision ${tone}`;
+  }
+
+  /** Edge detection graph. k: replay progress. pass: where the ball passes the bat. */
+  edgeGraph(show: boolean, k = 0, pass = 0.5, spike = false) {
+    const c = this.q.edge as HTMLCanvasElement;
+    c.classList.toggle('hidden', !show);
+    if (!show) return;
+    const g = c.getContext('2d');
+    if (!g) return;
+    const W = c.width;
+    const H = c.height;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(4, 10, 24, 0.9)';
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(120, 170, 255, 0.18)';
+    g.lineWidth = 1;
+    for (let y = 14; y < H; y += 14) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(W, y);
+      g.stroke();
+    }
+    const end = Math.max(0, Math.min(1, k)) * W;
+    const px = pass * W;
+    g.beginPath();
+    g.strokeStyle = '#7ff0ff';
+    g.lineWidth = 1.6;
+    for (let x = 0; x <= end; x += 2) {
+      // Fixed pseudo-noise, so the line does not change between frames.
+      let a = Math.sin(x * 1.7) * Math.sin(x * 0.37) * 2.2;
+      const d = (x - px) / 3;
+      if (spike && x >= px) a += Math.sin(x * 3.1) * 30 * Math.exp(-Math.abs(d) / 3);
+      const y = H / 2 + a;
+      if (x === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.stroke();
+    // The frame where the ball passes the bat.
+    g.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    g.setLineDash([3, 3]);
+    g.beginPath();
+    g.moveTo(px, 4);
+    g.lineTo(px, H - 4);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(255,255,255,0.7)';
+    g.font = '700 10px system-ui, Arial, sans-serif';
+    g.fillText('EDGE DETECTION', 6, 12);
   }
 
   // ---------- XI editor ----------
@@ -336,6 +523,18 @@ export class UI {
         <li>Press <b>BOWL</b>, then press again to stop the meter near the centre.</li>
         <li>If the meter stops in the dark red zone at the end, it is a no-ball.</li>
       </ul>
+      <h4>Reviews (DRS)</h4>
+      <ul>
+        <li>After an appeal for LBW or a catch behind, the team that the decision goes against can ask for a review.</li>
+        <li>Each team has 2 reviews in each innings (1 in a super over). A team keeps its review when the decision changes or stays on "umpire's call".</li>
+        <li>Ball tracking shows where the ball pitched, where it hit the pad and if it would hit the stumps. Edge detection shows if the ball touched the bat.</li>
+        <li>Keyboard: <kbd>D</kbd> review, <kbd>A</kbd> accept.</li>
+      </ul>
+      <h4>Grounds</h4>
+      <ul>
+        <li>Bengaluru: short boundaries and a flat pitch. Chennai: a big ground and a slow pitch that helps spin.</li>
+        <li>Dew makes the ball wet in the second innings. Spin and swing drop, and the ball runs faster. Chasing is easier.</li>
+      </ul>
       <h4>Other keys</h4>
       <ul><li><kbd>P</kbd> or <kbd>Esc</kbd> pause, <kbd>M</kbd> sound.</li></ul>
     </div>`;
@@ -396,13 +595,18 @@ export class UI {
       chase = need > 0 ? `Target ${inn.target} · Need ${need} off ${left} · RRR ${isFinite(rrr) ? rrr.toFixed(2) : '-'}` : `Target ${inn.target} reached`;
     }
     const phase = match.phase(inn);
-    const tags = (match.config.overs === 1 ? '<span class="tag so">SUPER OVER</span>' : phase === 'powerplay' ? '<span class="tag">PP</span>' : '') + (inn.freeHit ? '<span class="tag fh">FREE HIT</span>' : '');
+    const tags =
+      (match.config.overs === 1 ? '<span class="tag so">SUPER OVER</span>' : phase === 'powerplay' ? '<span class="tag">PP</span>' : '') +
+      (inn.freeHit ? '<span class="tag fh">FREE HIT</span>' : '') +
+      (match.conditions().dew ? '<span class="tag dew">DEW</span>' : '');
+    const drs = `<span class="drs-count" title="Reviews left">DRS RCB ${inn.reviews.RCB} · CSK ${inn.reviews.CSK}</span>`;
     const html = `
       <div class="sb-main"><span class="team ${inn.battingTeam}">${inn.battingTeam}</span><span class="score">${inn.score}/${inn.wickets}</span>
         <span class="overs">${match.oversText(inn)}<small> / ${match.config.overs}</small></span>${tags}<span class="rate">CRR ${match.runRate(inn).toFixed(2)}</span></div>
       ${chase ? `<div class="sb-chase">${chase}</div>` : ''}
       <div class="sb-row">${card(inn.strikerId, true)}${card(inn.nonStrikerId, false)}</div>
-      <div class="sb-row">${bowl}<span class="chips">${chips}</span></div>`;
+      <div class="sb-row">${bowl}<span class="chips">${chips}</span></div>
+      <div class="sb-foot">${drs}</div>`;
     if (html !== this.lastScoreKey) {
       this.lastScoreKey = html;
       this.q.sb.innerHTML = html;
@@ -648,6 +852,7 @@ export class UI {
       el(`<div class="screen solid top"><div class="inner">
         <h2 class="head">${match.config.overs === 1 ? 'Super over: innings break' : 'Innings break'}</h2>
         <div class="result-line">${esc(match.team(inn.battingTeam).short)} ${inn.score}/${inn.wickets} <small>(${match.oversText(inn)} ov)</small></div>
+        ${match.config.dew && match.config.overs > 1 ? '<p class="note dewnote">Dew is coming down. The wet ball turns and swings less, and the bowlers lose some control. The ball also runs faster on the grass.</p>' : ''}
         <p class="sub">${esc(chasing.name)} need <b>${target}</b> runs in ${match.config.overs} over${match.config.overs > 1 ? 's' : ''}. Required rate ${(target / match.config.overs).toFixed(2)}.
         ${chasing.id === userTeam ? 'You bat now.' : 'You bowl now.'}</p>
         <button class="cta" data-act="next">START THE CHASE</button>

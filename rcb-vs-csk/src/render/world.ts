@@ -44,6 +44,8 @@ import {
   type Signal,
 } from './poses';
 import { Stadium } from './stadium';
+import { TRACK, TrackingView, type TrackingData } from './drs';
+import { VENUES, type VenueId } from '../sim/venue';
 
 export type CameraMode = 'menu' | 'aim' | 'live';
 
@@ -144,6 +146,10 @@ export class World {
   private markPos = new THREE.Vector3();
   private live = new Float32Array(SNAP);
   private replay: ReplayState | null = null;
+  private markBatPass = -1;
+  private edgeReplay: { pass: number } | null = null;
+  readonly tracking = new TrackingView();
+  private trackT = -1;
 
   private ray = new THREE.Raycaster();
   private v = new THREE.Vector3();
@@ -158,7 +164,7 @@ export class World {
     this.scene.fog = new THREE.Fog(0x0a1024, 170, 520);
     this.scene.add(this.stadium.group);
     this.stadium.addLights(this.scene);
-    this.scene.add(this.ballFx.group, this.zone.mesh, this.marker.group);
+    this.scene.add(this.ballFx.group, this.zone.mesh, this.marker.group, this.tracking.group);
     this.zone.mesh.visible = false;
     this.ballFx.setVisible(false);
 
@@ -174,6 +180,12 @@ export class World {
   }
 
   // ---------- Setup ----------
+
+  /** Shows the ground of a venue. */
+  setVenue(id: VenueId) {
+    const v = VENUES[id];
+    this.stadium.setVenue(v.boundary, id === 'chennai', v.home);
+  }
 
   resize(w: number, h: number, pixelRatio: number) {
     this.renderer.setPixelRatio(pixelRatio);
@@ -261,7 +273,7 @@ export class World {
     this.nonStriker = n;
 
     const arm = ctx.spec.arm === 'R' ? -1 : 1;
-    this.strikerHome = { x: side * 0.34, z: STRIKER_CREASE_Z + 0.14, facing: ctx.striker.hand === 'R' ? -Math.PI / 2 : Math.PI / 2 };
+    this.strikerHome = { x: side * 0.28, z: STRIKER_CREASE_Z + 0.14, facing: ctx.striker.hand === 'R' ? -Math.PI / 2 : Math.PI / 2 };
     this.laneN = -arm * 1.4;
     this.laneS = arm * 1.4;
     this.nsHome = { x: this.laneN, z: RUN_END_Z + 0.5 };
@@ -334,7 +346,7 @@ export class World {
     this.lastRunsDone = 0;
     this.recN = 0;
     this.recording = false;
-    this.markContact = this.markEvent = -1;
+    this.markContact = this.markEvent = this.markBatPass = -1;
     this.markKind = '';
     this.followBlend = 0;
     this.zone.setHalfWidth(1);
@@ -368,6 +380,13 @@ export class World {
     this.stadium.update(dt, this.time);
     this.ballFx.update(dt);
     this.marker.update(dt);
+
+    if (this.trackT >= 0) {
+      this.trackT += dt;
+      this.tracking.update(this.trackT);
+      this.updateCamera(dt, null);
+      return;
+    }
 
     if (this.replay) {
       this.stepReplay(dt);
@@ -553,6 +572,7 @@ export class World {
         }
         const foot = d.spec.length > (d.spec.kind === 'pace' ? 7.4 : 6.6) ? 'back' : 'front';
         const plan = buildSwing(shot ? shot.name : 'leave', foot, this.striker.fig.pose, contactIn, !!shot && shot.type === 'loft', local);
+        if (shot) this.markBatPass = this.recClock + contactIn;
         this.striker.play(plan.keys);
         this.batState = 'swing';
         break;
@@ -569,9 +589,15 @@ export class World {
         if (e.out) this.wicketReaction();
         break;
       case 'pad':
-        if (e.out) {
+        if (e.appeal) {
           this.mark('near', sim.ball);
-          this.appeal();
+          this.appeal(e.out);
+        }
+        break;
+      case 'appeal':
+        if (e.kind === 'caughtBehind') {
+          this.mark('near', sim.ball);
+          this.appeal(e.out);
         }
         break;
       case 'keeperTake': {
@@ -678,14 +704,23 @@ export class World {
     if (this.batState !== 'run') this.striker.after(0.5, () => this.striker.blendTo(DEJECTED, 0.6));
   }
 
-  private appeal() {
+  /** The fielders appeal. If the umpire gives it out, they celebrate. */
+  private appeal(out: boolean) {
     for (const a of [this.bowler, this.keeper, this.fielders[0]]) {
       if (!a) continue;
       a.busyFor(1.2);
       a.blendTo(APPEAL, 0.2);
+      if (!out) a.after(1.1, () => a.blendTo(IDLE, 0.4));
     }
-    this.striker.after(0.9, () => this.striker.blendTo(DEJECTED, 0.6));
-    this.bowler.after(1.0, () => this.wicketReaction());
+    if (out) {
+      this.striker.after(0.9, () => this.striker.blendTo(DEJECTED, 0.6));
+      this.bowler.after(1.0, () => this.wicketReaction());
+    }
+  }
+
+  /** The fielding side celebrates a wicket (for example after a review). */
+  celebrate() {
+    this.wicketReaction();
   }
 
   /** Umpire signal at the bowler's end. */
@@ -706,7 +741,11 @@ export class World {
     const portrait = this.aspect < 1;
     let kPos = 3.2;
     let kLook = 5;
-    if (this.replay) {
+    if (this.trackT >= 0) {
+      this.desFov = this.tracking.camera(this.trackT, this.aspect, this.desPos, this.desLook);
+      kPos = 9;
+      kLook = 12;
+    } else if (this.replay) {
       this.replayCamera();
       kPos = 6;
       kLook = 9;
@@ -884,9 +923,61 @@ export class World {
     return this.replay !== null;
   }
 
+  /** Slow side-on replay of the ball passing the bat, for a caught-behind review. */
+  startEdgeReplay(): boolean {
+    if (this.markBatPass < 0 || this.recN < 20) return false;
+    const pass = this.markBatPass;
+    const from = Math.max(this.recTimes[0], pass - 0.8);
+    const to = Math.min(this.recTimes[this.recN - 1], pass + 0.55);
+    if (to - from < 0.3) return false;
+    this.writeSnap(this.live, 0);
+    this.ballFx.clearTrail();
+    this.replay = { from, to, t: from, speed: 0.28, cam: 'side', focus: this.markPos.clone(), hold: 0.3 };
+    this.edgeReplay = { pass };
+    return true;
+  }
+
+  /** Progress of the edge replay (0 to 1) and where the ball passes the bat, or null. */
+  edgeProgress(): { k: number; pass: number } | null {
+    const r = this.replay;
+    if (!r || !this.edgeReplay) return null;
+    const span = r.to - r.from;
+    return { k: (r.t - r.from) / span, pass: (this.edgeReplay.pass - r.from) / span };
+  }
+
+  /** Ball tracking for an LBW review. The players are hidden, like the broadcast graphics. */
+  startTracking(d: TrackingData) {
+    this.stopReplay();
+    this.tracking.start(d);
+    this.trackT = 0;
+    this.setActorsVisible(false);
+    this.ballFx.setVisible(false);
+  }
+
+  get trackingTime(): number {
+    return this.trackT;
+  }
+
+  get trackingDone(): boolean {
+    return this.trackT >= TRACK.end;
+  }
+
+  stopTracking() {
+    if (this.trackT < 0) return;
+    this.trackT = -1;
+    this.tracking.clear();
+    this.setActorsVisible(true);
+    this.ballFx.setVisible(this.hasBall);
+  }
+
+  private setActorsVisible(v: boolean) {
+    for (const a of this.actorList()) if (a) a.fig.root.visible = v;
+  }
+
   stopReplay() {
     if (!this.replay) return;
     this.replay = null;
+    this.edgeReplay = null;
     // Restore the live state.
     this.applySnap(this.live, 0, 0, 0, 0);
     this.all((a) => a.apply());

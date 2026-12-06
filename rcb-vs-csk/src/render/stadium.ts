@@ -10,7 +10,7 @@ function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContex
   return [c, c.getContext('2d')!];
 }
 
-function groundTexture(): THREE.Texture {
+function groundTexture(boundary: number): THREE.Texture {
   const S = 2048;
   const R = 96; // metres from the centre to the texture edge
   const [c, g] = canvas(S, S);
@@ -43,7 +43,7 @@ function groundTexture(): THREE.Texture {
   g.fillStyle = 'rgba(0,10,0,0.28)';
   g.beginPath();
   g.rect(0, 0, S, S);
-  g.arc(S / 2, S / 2, (BOUNDARY_R + 0.3) * m, 0, Math.PI * 2, true);
+  g.arc(S / 2, S / 2, (boundary + 0.3) * m, 0, Math.PI * 2, true);
   g.fill('evenodd');
   // 30-yard circle (dashes). Texture v is world -z after the plane is rotated.
   g.strokeStyle = 'rgba(255,255,255,0.75)';
@@ -65,21 +65,46 @@ function groundTexture(): THREE.Texture {
   return t;
 }
 
-function pitchTexture(): THREE.Texture {
+/** dry: a slow, dry pitch (darker soil with cracks). Otherwise a flat pitch with a little grass. */
+function pitchTexture(dry: boolean): THREE.Texture {
   // 3.66 m x 24 m at 64 px per metre.
   const W = 234;
   const H = 1536;
   const [c, g] = canvas(W, H);
   const m = 64;
   const grd = g.createLinearGradient(0, 0, W, 0);
-  grd.addColorStop(0, '#b79a63');
-  grd.addColorStop(0.5, '#cdb27a');
-  grd.addColorStop(1, '#b79a63');
+  const [edgeCol, midCol] = dry ? ['#a87e4c', '#bf9460'] : ['#b9a46a', '#cdbb84'];
+  grd.addColorStop(0, edgeCol);
+  grd.addColorStop(0.5, midCol);
+  grd.addColorStop(1, edgeCol);
   g.fillStyle = grd;
   g.fillRect(0, 0, W, H);
   for (let i = 0; i < 2600; i++) {
     g.fillStyle = Math.random() < 0.5 ? 'rgba(255,240,200,0.06)' : 'rgba(80,50,20,0.07)';
     g.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 6, 1 + Math.random() * 3);
+  }
+  if (dry) {
+    // Cracks in the dry surface.
+    g.strokeStyle = 'rgba(70,45,20,0.45)';
+    g.lineWidth = 1.2;
+    for (let i = 0; i < 70; i++) {
+      let x = Math.random() * W;
+      let y = Math.random() * H;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 4; k++) {
+        x += (Math.random() - 0.5) * 26;
+        y += (Math.random() - 0.5) * 26;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+  } else {
+    // A light cover of grass on a flat pitch.
+    for (let i = 0; i < 1800; i++) {
+      g.fillStyle = 'rgba(90,120,50,0.08)';
+      g.fillRect(Math.random() * W, Math.random() * H, 2, 3 + Math.random() * 4);
+    }
   }
   // Worn areas on a good length at both ends.
   for (const zc of [H / 2 - 4.5 * m, H / 2 + 4.5 * m]) {
@@ -113,7 +138,8 @@ function pitchTexture(): THREE.Texture {
   return t;
 }
 
-function crowdTexture(): THREE.Texture {
+/** home: the home team. Most fans wear its colours. */
+function crowdTexture(home: 'RCB' | 'CSK'): THREE.Texture {
   const W = 512;
   const H = 256;
   const [c, g] = canvas(W, H);
@@ -130,8 +156,14 @@ function crowdTexture(): THREE.Texture {
       if (Math.random() < 0.1) continue;
       const jx = x + Math.random() * 3;
       // A block of fans in the same colour appears now and then.
-      const block = Math.floor(x / 64 + r / 9) % 3;
-      const pick = Math.random() < 0.55 ? (block === 0 ? 0 : block === 1 ? 2 : 4) + (Math.random() < 0.3 ? 1 : 0) : Math.floor(Math.random() * colors.length);
+      const block = Math.floor(x / 64 + r / 9) % 5;
+      const homeColor = home === 'RCB' ? (block === 3 ? 4 : 0) : block === 3 ? 7 : 2;
+      const pick =
+        block === 4
+          ? (home === 'RCB' ? 2 : 0) + (Math.random() < 0.3 ? 1 : 0)
+          : Math.random() < 0.62
+            ? homeColor + (Math.random() < 0.3 && homeColor !== 7 ? 1 : 0)
+            : Math.floor(Math.random() * colors.length);
       g.fillStyle = colors[pick];
       g.fillRect(jx, y - 1, 3.4, 4.4);
       g.fillStyle = Math.random() < 0.5 ? '#d9a877' : '#8d5a3a';
@@ -146,12 +178,12 @@ function crowdTexture(): THREE.Texture {
   return t;
 }
 
-function boardTexture(): THREE.Texture {
+function boardTexture(home: 'RCB' | 'CSK'): THREE.Texture {
   const W = 1024;
   const H = 32;
   const [c, g] = canvas(W, H);
-  const blocks = ['#c8102e', '#15151a', '#f9cd05', '#1d4fa3', '#d4af37', '#15151a'];
-  const words = ['BENGALURU', 'T20 NIGHT', 'CHENNAI', 'SIX!', 'HOWZAT', 'FOUR!'];
+  const blocks = home === 'RCB' ? ['#c8102e', '#15151a', '#d4af37', '#c8102e', '#15151a', '#f9cd05'] : ['#f9cd05', '#1d4fa3', '#f9cd05', '#15151a', '#1d4fa3', '#c8102e'];
+  const words = home === 'RCB' ? ['BENGALURU', 'T20 NIGHT', 'HOWZAT', 'SIX!', 'FOUR!', 'CHENNAI'] : ['CHENNAI', 'T20 NIGHT', 'WHISTLE', 'SIX!', 'FOUR!', 'BENGALURU'];
   const bw = W / blocks.length;
   blocks.forEach((b, i) => {
     g.fillStyle = b;
@@ -316,17 +348,24 @@ export class Stadium {
   private boardTex: THREE.Texture;
   private crowdMat: THREE.MeshBasicMaterial;
   private cheer = 0;
+  private groundMat: THREE.MeshLambertMaterial;
+  private pitchMat: THREE.MeshLambertMaterial;
+  private boardMat: THREE.MeshBasicMaterial;
+  private rope: THREE.Mesh;
+  private venueKey = '';
 
   constructor() {
     const g = this.group;
 
     // Ground.
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(96, 72), new THREE.MeshLambertMaterial({ map: groundTexture() }));
+    this.groundMat = new THREE.MeshLambertMaterial({ map: groundTexture(BOUNDARY_R) });
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(96, 72), this.groundMat);
     ground.rotation.x = -Math.PI / 2;
     g.add(ground);
 
     // Pitch.
-    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.66, 24), new THREE.MeshLambertMaterial({ map: pitchTexture() }));
+    this.pitchMat = new THREE.MeshLambertMaterial({ map: pitchTexture(false) });
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(3.66, 24), this.pitchMat);
     pitch.rotation.x = -Math.PI / 2;
     pitch.position.y = 0.006;
     g.add(pitch);
@@ -338,13 +377,12 @@ export class Stadium {
     rope.rotation.x = Math.PI / 2;
     rope.position.y = 0.12;
     g.add(rope);
+    this.rope = rope;
 
     // LED boards.
-    this.boardTex = boardTexture();
-    const boards = new THREE.Mesh(
-      new THREE.CylinderGeometry(71, 71, 1.1, 96, 1, true),
-      new THREE.MeshBasicMaterial({ map: this.boardTex, side: THREE.BackSide }),
-    );
+    this.boardTex = boardTexture('RCB');
+    this.boardMat = new THREE.MeshBasicMaterial({ map: this.boardTex, side: THREE.BackSide });
+    const boards = new THREE.Mesh(new THREE.CylinderGeometry(71, 71, 1.1, 96, 1, true), this.boardMat);
     boards.position.y = 0.55;
     g.add(boards);
 
@@ -357,7 +395,7 @@ export class Stadium {
     }
 
     // Stands: two tiers of crowd.
-    const tex = crowdTexture();
+    const tex = crowdTexture('RCB');
     this.crowdMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, color: 0xb8b8b8 });
     const lower = new THREE.Mesh(
       new THREE.LatheGeometry([new THREE.Vector2(72, 1.1), new THREE.Vector2(98, 17)], 72),
@@ -444,6 +482,31 @@ export class Stadium {
       new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }),
     );
     g.add(dome);
+  }
+
+  /**
+   * Changes the ground for a venue: the rope, the pitch surface, the crowd colours and the boards.
+   * dry: a slow, dry pitch.
+   */
+  setVenue(boundary: number, dry: boolean, home: 'RCB' | 'CSK') {
+    const key = `${boundary}:${dry}:${home}`;
+    if (key === this.venueKey) return;
+    const first = this.venueKey === '';
+    this.venueKey = key;
+    const k = boundary / BOUNDARY_R;
+    this.rope.scale.set(k, k, 1);
+    const swap = (mat: { map: THREE.Texture | null }, tex: THREE.Texture) => {
+      mat.map?.dispose();
+      mat.map = tex;
+    };
+    swap(this.groundMat, groundTexture(boundary));
+    swap(this.pitchMat, pitchTexture(dry));
+    const crowd = crowdTexture(home);
+    swap(this.crowdMat, crowd);
+    this.boardTex = boardTexture(home);
+    swap(this.boardMat, this.boardTex);
+    for (const m of [this.groundMat, this.pitchMat, this.crowdMat, this.boardMat]) m.needsUpdate = true;
+    void first;
   }
 
   /** Lights for the scene. */

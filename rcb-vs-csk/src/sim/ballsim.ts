@@ -35,6 +35,8 @@ export interface BallContext {
   cond?: Conditions;
   /** Test hook: forces the on-field decision on an appeal. */
   umpire?: 'out' | 'notOut';
+  /** Test hook: the computer batter swings with this timing error (m) and never leaves. */
+  aiTimingErr?: number;
 }
 
 export type SimEvent =
@@ -194,6 +196,7 @@ export class BallSim {
     this.fieldOpts.catchSkill *= this.cond.catchSkill;
     if (!ctx.userBatting) {
       this.aiPlan = aiBatPlan(this.delivery, ctx.striker, ctx.bowler, ctx.fielders, ctx.situation, d, ctx.rng, ctx.freeHit);
+      if (ctx.aiTimingErr !== undefined) this.aiPlan = { ...this.aiPlan, leave: false, timingErr: ctx.aiTimingErr };
       this.aiSwingT = Math.max(0.04, this.delivery.timeAtZ(BAT_Z + IDEAL_TAP_DIST + this.aiPlan.timingErr));
     }
   }

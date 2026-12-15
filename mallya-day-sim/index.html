@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Day in the Life: Vijay Mallya (Simulation)</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #171e2e;
+    --panel-2: #1e2740;
+    --line: #2a3552;
+    --text: #e8ecf5;
+    --muted: #95a0bb;
+    --accent: #e0b44c;
+    --red: #e05a4c;
+    --green: #4cc38a;
+    --blue: #5b8def;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { padding: 20px 24px 8px; max-width: 1240px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: .2px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin-top: 4px; }
+  .disclaimer {
+    max-width: 1240px; margin: 10px auto 0; padding: 10px 14px;
+    background: #2a2216; border: 1px solid #5a4724; border-radius: var(--radius);
+    color: #f1dcae; font-size: 13px;
+  }
+  main {
+    max-width: 1240px; margin: 16px auto 40px; padding: 0 24px;
+    display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+
+  /* Scene */
+  #scene { width: 100%; height: auto; display: block; border-radius: 10px; }
+  .scene-bar { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 12px; flex-wrap: wrap; }
+  #clock { font-size: 34px; font-variant-numeric: tabular-nums; font-weight: 700; }
+  #clock small { font-size: 14px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+  #locLabel { color: var(--accent); font-weight: 600; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1b1405; border-color: var(--accent); font-weight: 700; }
+  button.active { border-color: var(--accent); color: var(--accent); }
+  .timeline { position: relative; height: 26px; margin-top: 12px; background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+  #progress { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #3a4a78, #5b6fa8); }
+  .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); opacity: .7; }
+  .tick.choice { background: var(--red); width: 3px; }
+  .tl-legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .tl-legend b { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin: 0 4px 0 10px; }
+
+  /* Now card */
+  #now h3 { margin: 0 0 4px; font-size: 18px; }
+  #now p { margin: 0; color: #cdd5e6; }
+
+  /* Meters */
+  .meter { margin-bottom: 10px; }
+  .meter-top { display: flex; justify-content: space-between; font-size: 13px; }
+  .meter-top span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+  .bar > div { height: 100%; width: 50%; transition: width .5s ease; border-radius: 4px; }
+  .counters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .counter { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+  .counter .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .counter .k { font-size: 12px; color: var(--muted); }
+
+  /* Log */
+  #log { max-height: 330px; overflow-y: auto; font-size: 13.5px; }
+  .entry { padding: 7px 0; border-bottom: 1px dashed var(--line); display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
+  .entry .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .entry.choice .m { color: var(--accent); }
+  .entry.notif .m { color: #9fb6ec; font-style: italic; }
+
+  /* Facts */
+  .facts { grid-column: 1 / -1; }
+  .facts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+  .fact { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+  .fact b { display: block; color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 3px; }
+  .two-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  @media (max-width: 700px) { .two-sides { grid-template-columns: 1fr; } }
+  .side { border-left: 3px solid var(--blue); padding: 6px 12px; background: var(--panel-2); border-radius: 0 8px 8px 0; font-size: 13.5px; }
+  .side.him { border-left-color: var(--accent); }
+  .side h4 { margin: 0 0 4px; font-size: 13px; }
+
+  /* Modal */
+  #modal { position: fixed; inset: 0; background: rgba(5,8,15,.72); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 10; }
+  #modal.open { display: flex; }
+  .dialog { background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; max-width: 560px; width: 100%; padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .dialog .when { color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: .5px; }
+  .dialog h3 { margin: 4px 0 8px; font-size: 20px; }
+  .dialog p { color: #cdd5e6; margin: 0 0 14px; }
+  .opts { display: grid; gap: 8px; }
+  .opts button { text-align: left; padding: 12px 14px; }
+  .opts button small { display: block; color: var(--muted); margin-top: 2px; }
+  .summary-list { margin: 0 0 14px; padding-left: 18px; color: #cdd5e6; }
+
+  /* Toast */
+  #toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 9; max-width: 340px; }
+  .toast { background: #22304f; border: 1px solid #3b4e7c; border-radius: 10px; padding: 10px 12px; font-size: 13px; animation: slide .3s ease; }
+  .toast b { display: block; font-size: 11px; color: #9fb6ec; text-transform: uppercase; letter-spacing: .6px; }
+  @keyframes slide { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+  footer { max-width: 1240px; margin: 0 auto 30px; padding: 0 24px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>A Day in the Life: <span>Vijay Mallya</span></h1>
+  <div class="sub">Tuesday, 15 December 2026 · Hertfordshire &amp; London, UK · three days before his 71st birthday</div>
+</header>
+<div class="disclaimer">
+  <strong>Satirical simulation.</strong> The day's schedule, thoughts, messages and choices are invented for fun and are not a report of anything that happened.
+  The background panel at the bottom sticks to the public record as known up to mid-2026, and anything that has changed since then is not reflected.
+</div>
+
+<main>
+  <section class="card">
+    <h2>The scene</h2>
+    <svg id="scene" viewBox="0 0 800 380" role="img" aria-label="Animated scene of the current location and time of day">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop id="skyTop" offset="0" stop-color="#1b2a4a"/>
+          <stop id="skyBot" offset="1" stop-color="#3b5a8a"/>
+        </linearGradient>
+      </defs>
+      <rect width="800" height="380" fill="url(#sky)"/>
+      <g id="stars"></g>
+      <circle id="sun" cx="0" cy="0" r="26" fill="#ffd36b"/>
+      <circle id="moon" cx="0" cy="0" r="18" fill="#e9eef8"/>
+      <g id="backdrop"></g>
+      <rect y="300" width="800" height="80" id="ground" fill="#2f5a3a"/>
+      <g id="rain"></g>
+      <g id="figure" transform="translate(400,300)">
+        <ellipse cx="0" cy="2" rx="18" ry="4" fill="rgba(0,0,0,.3)"/>
+        <rect x="-11" y="-46" width="22" height="34" rx="6" fill="#f4f4f4"/>
+        <rect x="-9" y="-14" width="7" height="14" rx="2" fill="#2b2b35"/>
+        <rect x="2" y="-14" width="7" height="14" rx="2" fill="#2b2b35"/>
+        <circle cx="0" cy="-58" r="12" fill="#b07a55"/>
+        <path d="M-12,-62 q12,-14 24,0 q-4,-6 -12,-6 q-8,0 -12,6z" fill="#d9d9d9"/>
+        <rect x="-11" y="-58" width="22" height="5" rx="2" fill="#111" opacity=".85"/>
+        <path d="M-6,-48 q6,6 12,0" stroke="#d9d9d9" stroke-width="3" fill="none"/>
+        <circle cx="-11" cy="-30" r="2.5" fill="#e0b44c"/>
+      </g>
+      <g id="bubbleG" opacity="0">
+        <rect id="bubbleRect" x="0" y="0" rx="10" height="34" fill="#ffffff"/>
+        <text id="bubbleText" x="0" y="22" font-size="15" fill="#1a1a1a" font-family="system-ui, sans-serif"></text>
+      </g>
+      <text id="sceneTitle" x="20" y="32" font-size="18" font-weight="700" fill="#ffffff" font-family="system-ui, sans-serif"></text>
+    </svg>
+
+    <div class="scene-bar">
+      <div>
+        <div id="clock">06:00<small>GMT</small></div>
+        <div id="locLabel">Ladywalk estate, Tewin</div>
+      </div>
+      <div class="controls">
+        <button id="playBtn" class="primary">▶ Start the day</button>
+        <button data-speed="1" class="speed active">1×</button>
+        <button data-speed="4" class="speed">4×</button>
+        <button data-speed="12" class="speed">12×</button>
+        <button id="nextBtn" title="Jump to the next scheduled moment">Skip ⏭</button>
+        <button id="resetBtn">↺ Restart</button>
+      </div>
+    </div>
+    <div class="timeline" id="timeline"><div id="progress"></div></div>
+    <div class="tl-legend">06:00 to midnight <b style="background:var(--accent)"></b>scheduled moment <b style="background:var(--red)"></b>your decision</div>
+
+    <div id="now" class="card" style="margin-top:14px;background:var(--panel-2)">
+      <h3 id="nowTitle">Press start</h3>
+      <p id="nowText">The simulation runs from 06:00 to midnight. Now and then the day stops and you choose what he does next. Your choices move the meters and decide how the day ends.</p>
+    </div>
+  </section>
+
+  <aside style="display:grid;gap:16px;align-content:start">
+    <section class="card">
+      <h2>Vital signs</h2>
+      <div id="meters"></div>
+      <div class="counters">
+        <div class="counter"><div class="v" id="cPosts">0</div><div class="k">Posts on X today</div></div>
+        <div class="counter"><div class="v" id="cReplies">0</div><div class="k">Replies received</div></div>
+        <div class="counter"><div class="v" id="cFees">£0</div><div class="k">Legal fees today (imagined)</div></div>
+        <div class="counter"><div class="v" id="cCalls">0</div><div class="k">Media calls declined</div></div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Diary</h2>
+      <div id="log"></div>
+    </section>
+  </aside>
+
+  <section class="card facts">
+    <h2>Background: the public record (as of mid-2026)</h2>
+    <div class="facts-grid">
+      <div class="fact"><b>Where he is</b>In the United Kingdom since leaving India on 2 March 2016. His home is the Ladywalk estate in Tewin, Hertfordshire.</div>
+      <div class="fact"><b>Extradition</b>The UK Home Secretary signed the extradition order in February 2019. He lost his appeals in 2020. He has not been surrendered because of a "confidential" legal matter, widely reported to be an asylum application.</div>
+      <div class="fact"><b>Fugitive Economic Offender</b>A special PMLA court in Mumbai gave him this status in January 2019, the first person so named under the 2018 Act.</div>
+      <div class="fact"><b>Bankruptcy</b>The High Court in London made a bankruptcy order against him in July 2021, on a petition from Indian banks led by SBI.</div>
+      <div class="fact"><b>Contempt of court</b>In July 2022 India's Supreme Court sentenced him to four months in prison and a ₹2,000 fine, and ordered about $40 million plus interest returned.</div>
+      <div class="fact"><b>Kingfisher Airlines</b>The airline was grounded in October 2012 owing large sums to a consortium of Indian banks.</div>
+      <div class="fact"><b>Sport</b>He founded Royal Challengers Bengaluru (IPL, 2008) and co-owned the Force India F1 team. RCB won its first IPL title in June 2025, and he publicly celebrated.</div>
+      <div class="fact"><b>Speaking out</b>In 2025 he gave a long podcast interview saying he would return to India if assured a fair trial, and that he is "not a thief".</div>
+    </div>
+    <div class="two-sides">
+      <div class="side">
+        <h4>The Indian government and banks say</h4>
+        The Finance Minister told Parliament in December 2024 that assets worth about ₹14,131 crore had been restored to the banks. Proceedings against him continue: he is wanted to stand trial on charges of fraud and money laundering.
+      </div>
+      <div class="side him">
+        <h4>He says</h4>
+        The debts were decided at roughly ₹6,203 crore and the banks have recovered more than twice that. In 2025 he went to the Karnataka High Court asking for a full statement of accounts.
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  This is an illustrative, satirical piece of fiction about a public figure. The day's events, dialogue and figures marked "imagined" are made up. It does not claim anything new about him or his legal cases.
+</footer>
+
+<div id="modal"><div class="dialog" id="dialog"></div></div>
+<div id="toasts"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- Time ----------
+  const START = 6 * 60, END = 24 * 60;      // minutes since midnight
+  const BASE_RATE = 3;                      // sim minutes per real second at 1×
+  let simT = START, speed = 1, running = false, lastTs = null, finished = false;
+
+  // ---------- State ----------
+  const initial = () => ({ mood: 62, heat: 35, nostalgia: 40, battery: 100, calm: 55 });
+  let S = initial();
+  let counters = { posts: 0, replies: 0, fees: 0, calls: 0 };
+  let flags = {};
+  let currentLoc = "estate";
+
+  const METERS = [
+    { k: "mood",      label: "Mood",                       color: "var(--green)" },
+    { k: "heat",      label: "Media heat in India",        color: "var(--red)" },
+    { k: "nostalgia", label: "Nostalgia",                  color: "var(--accent)" },
+    { k: "calm",      label: "Calm (lawyers' rating)",     color: "var(--blue)" },
+    { k: "battery",   label: "Phone battery",              color: "#a78bfa" },
+  ];
+
+  // ---------- Locations ----------
+  const LOCS = {
+    estate:  { name: "Ladywalk estate, Tewin",      ground: "#2f5a3a", x: 400 },
+    garden:  { name: "The grounds, Ladywalk",       ground: "#3a6b3f", x: 250 },
+    study:   { name: "The study, Ladywalk",         ground: "#4a3a2c", x: 520 },
+    car:     { name: "On the A1(M) to London",      ground: "#3b3f47", x: 330 },
+    london:  { name: "Mayfair, London",             ground: "#3d4049", x: 470 },
+    dining:  { name: "The dining room, Ladywalk",   ground: "#4a3a2c", x: 400 },
+  };
+
+  // ---------- Schedule ----------
+  // Each event: t (minutes), loc, title, text, fx (meter deltas), say (speech bubble), choice?
+  const EVENTS = [
+    { t: 6*60+30, loc: "estate", title: "Alarm, then the phone",
+      text: "Before his feet hit the floor he has scrolled through 63 Google alerts for his own name. Most are about a cricket match he had nothing to do with.",
+      fx: { battery: -3, heat: +2 }, say: "Good morning, Bengaluru." },
+
+    { t: 7*60, loc: "garden", title: "A walk in the grounds",
+      text: "Cold, grey and damp: a perfect Hertfordshire December. He walks the long way round and rehearses a reply to a headline nobody has written yet.",
+      fx: { mood: +6, calm: +4 }, rain: true, say: "Lovely weather. For ducks." },
+
+    { t: 7*60+45, loc: "dining", title: "Breakfast, two continents",
+      text: "Filter coffee from a brass dabara and English toast. On the tablet he reads three Indian papers and one British one, in that order.",
+      fx: { mood: +4, battery: -4 } },
+
+    { t: 8*60+30, loc: "study", choice: {
+      title: "The morning post on X",
+      text: "His thumb hovers over the compose button. The birthday is on Friday and the internet never forgets. What does he post?",
+      opts: [
+        { label: "A long thread on the numbers", sub: "\"₹6,203 crore owed, ₹14,131 crore recovered. Do the maths.\"",
+          fx: { heat: +22, mood: +4, calm: -14, battery: -8 }, posts: 9, replies: 4120,
+          log: "Posts a nine-part thread on bank recoveries. By lunchtime it has been quote-tweeted by economists, comedians and two former ministers.", flag: "thread" },
+        { label: "Cricket nostalgia", sub: "A throwback photo from RCB's first season in 2008.",
+          fx: { heat: +8, mood: +10, nostalgia: +18, battery: -5 }, posts: 1, replies: 1860,
+          log: "Posts an old RCB photo. The replies are 70% fire emojis and 30% \"come back and pay.\"", flag: "rcb" },
+        { label: "Say nothing", sub: "Close the app. Open the weather instead.",
+          fx: { calm: +12, mood: -4, heat: -6 }, posts: 0, replies: 0,
+          log: "Doesn't post. Logs out. Logs back in four minutes later just to check, but still posts nothing.", flag: "quiet" },
+      ] } },
+
+    { t: 9*60+30, loc: "study", title: "Video call with the solicitors",
+      text: "Item 1: the bankruptcy. Item 2: the matter that is \"confidential\". Item 3: whether anything has changed. Answer to all three: \"Nothing we can discuss on this line.\" The call takes 52 minutes.",
+      fx: { calm: +6, mood: -6, battery: -10 }, fees: 4800, say: "So… no update?" },
+
+    { t: 11*60, loc: "study", title: "Reading the statement of accounts",
+      text: "He spreads printouts across the desk and goes through the recovery figures again with a red pen, circling the same two numbers he has circled since 2024.",
+      fx: { mood: -3, nostalgia: +4 }, fees: 1200, numbers: true },
+
+    { t: 12*60+30, loc: "dining", title: "Lunch, and a family call",
+      text: "A long video call with family in the US. Nobody mentions banks. Somebody does mention the birthday cake.",
+      fx: { mood: +12, calm: +6, battery: -9 }, say: "Not too many candles, please." },
+
+    { t: 14*60, loc: "study", choice: {
+      title: "A request from an Indian news channel",
+      text: "A producer emails: \"A 10-minute live interview at 9 tonight, just about the birthday and the old days. We promise.\" He has heard \"we promise\" before.",
+      opts: [
+        { label: "Agree to a long-form podcast instead", sub: "Three hours, no edits, and he tells it his way.",
+          fx: { heat: +20, mood: +6, calm: -12 }, fees: 900,
+          log: "Turns down the TV slot and agrees to a three-hour podcast in January. His lawyers send a single-word email: \"Why.\"", flag: "podcast" },
+        { label: "Decline politely", sub: "\"Thank you, but not at this time.\"",
+          fx: { calm: +8, heat: -4 }, calls: 1,
+          log: "Declines. The channel runs a segment anyway, with footage from 2016 and dramatic music.", flag: "decline" },
+        { label: "Only if they talk about F1", sub: "Force India, the 2016 season, and nothing else.",
+          fx: { nostalgia: +14, mood: +6, heat: +6 }, calls: 1,
+          log: "Offers to talk only about Formula 1. The producer agrees, then asks about the banks in the first question. He hangs up.", flag: "f1" },
+      ] } },
+
+    { t: 15*60, loc: "study", title: "Formula 1 reruns",
+      text: "It's the off-season, so he rewatches old Force India races. Sixteen seconds of a 2016 podium is enough to lift him out of his chair.",
+      fx: { nostalgia: +16, mood: +8, battery: -6 }, say: "That was a proper team." },
+
+    { t: 16*60, loc: "car", choice: {
+      title: "Into London?",
+      text: "There's a dinner in Mayfair, a tailor's appointment and plenty of photographers who know his car. Does he go?",
+      opts: [
+        { label: "Go to Mayfair", sub: "Tailor, tea, and whatever the paparazzi catch.",
+          fx: { mood: +10, heat: +14, battery: -10 }, goLondon: true,
+          log: "Heads into London. A photo of him reading a menu is on Indian TV within 40 minutes.", flag: "london" },
+        { label: "Stay home", sub: "The tailor can come to him.",
+          fx: { calm: +10, mood: -2 },
+          log: "Stays in Tewin. The tailor drives up from Savile Row, and charges for the mileage.", flag: "home" },
+      ] } },
+
+    { t: 17*60+30, loc: "@dynamic", choice: {
+      title: "Planning the 71st birthday",
+      text: "Friday the 18th. The guest list is long and the guest list is complicated. What kind of party?",
+      opts: [
+        { label: "A grand party", sub: "Live band, a big guest list, and singing \"My Way\" again.",
+          fx: { mood: +16, heat: +18, nostalgia: +10, calm: -8 },
+          log: "Books a band. Song number one on the setlist is already decided. Anyone who watched a widely shared 2025 party video can guess which.", flag: "grand" },
+        { label: "A small family dinner", sub: "Twelve people, one cake, no phones.",
+          fx: { mood: +8, calm: +12, heat: -6 },
+          log: "Goes for a quiet dinner. The cake order is the only paperwork of the day nobody has to read twice.", flag: "small" },
+        { label: "Livestream it", sub: "Let India join in. What could go wrong?",
+          fx: { heat: +28, mood: +6, calm: -18, battery: -6 },
+          log: "Announces a birthday livestream. 22,000 people RSVP. Most RSVPs are questions about repayments.", flag: "stream" },
+      ] } },
+
+    { t: 19*60, loc: "@dynamic", title: "The evening news",
+      text: "Indian TV runs its regular segment on overseas fugitives. His file photo is from 2016, and the anchor says \"status unchanged\". He has heard it so often it is almost soothing.",
+      fx: { heat: +6, mood: -5, battery: -4 }, say: "Status: unchanged." },
+
+    { t: 20*60+30, loc: "dining", title: "Dinner and the memorabilia cabinet",
+      text: "After dinner he opens a cabinet of old Kingfisher Airlines things: a model aircraft, a crew scarf, a menu card with \"Fly the Good Times\" printed on it. He reads the slogan twice.",
+      fx: { nostalgia: +20, mood: +2 }, say: "The good times…" },
+
+    { t: 22*60, loc: "study", choice: {
+      title: "One last post before bed?",
+      text: "It's 03:30 in Mumbai. Night-owl Twitter is at its peak. The draft says: \"I have never run away from anything except bad food.\"",
+      opts: [
+        { label: "Post it", sub: "Wit at midnight has never backfired. Has it?",
+          fx: { heat: +16, mood: +6, calm: -10, battery: -8 }, posts: 1, replies: 5300,
+          log: "Posts the joke. It trends in four Indian cities before he is in his pyjamas.", flag: "latepost" },
+        { label: "Save it to drafts", sub: "Draft number 2,317.",
+          fx: { calm: +10, mood: +2 },
+          log: "Saves it to drafts, where it joins two thousand other unposted replies.", flag: "drafts" },
+        { label: "Phone off, book on", sub: "A biography of a different tycoon.",
+          fx: { calm: +14, mood: +6, battery: +0 },
+          log: "Turns the phone off and reads a biography of another tycoon. Takes notes in the margins.", flag: "book" },
+      ] } },
+
+    { t: 23*60+30, loc: "estate", title: "Lights out",
+      text: "Three days to 71. One more day in Hertfordshire. The extradition file in Westminster and the case files in Mumbai are where they were this morning.",
+      fx: { mood: +2 }, say: "Goodnight, India." },
+  ];
+
+  // Ambient notifications (purely imagined)
+  const NOTIFS = [
+    { t: 6*60+50,  from: "Google Alerts", msg: "\"Vijay Mallya\": 63 new results" },
+    { t: 8*60+5,   from: "Weather", msg: "Tewin: 6°C, drizzle until further notice" },
+    { t: 10*60+40, from: "Solicitor (email)", msg: "Re: Re: Re: Update — No update." },
+    { t: 13*60+15, from: "Unknown +91 number", msg: "Sir, comment for prime time?" },
+    { t: 15*60+40, from: "X", msg: "You were mentioned in 1,204 posts" },
+    { t: 18*60+20, from: "Calendar", msg: "Friday 18 Dec: Birthday 🎂 (71)" },
+    { t: 21*60+10, from: "Cricket app", msg: "RCB announces next season's retained players" },
+    { t: 22*60+40, from: "Battery", msg: "Low battery. So is everyone's patience." },
+  ];
+
+  // ---------- DOM ----------
+  const $ = (id) => document.getElementById(id);
+  const metersEl = $("meters"), logEl = $("log");
+
+  function renderMeters() {
+    metersEl.innerHTML = METERS.map(m => `
+      <div class="meter">
+        <div class="meter-top"><span>${m.label}</span><span id="v_${m.k}">${Math.round(S[m.k])}${m.k === "battery" ? "%" : ""}</span></div>
+        <div class="bar"><div id="b_${m.k}" style="width:${S[m.k]}%;background:${m.color}"></div></div>
+      </div>`).join("");
+  }
+  function updateMeters() {
+    for (const m of METERS) {
+      $("v_" + m.k).textContent = Math.round(S[m.k]) + (m.k === "battery" ? "%" : "");
+      $("b_" + m.k).style.width = S[m.k] + "%";
+    }
+    $("cPosts").textContent = counters.posts;
+    $("cReplies").textContent = counters.replies.toLocaleString("en-GB");
+    $("cFees").textContent = "£" + counters.fees.toLocaleString("en-GB");
+    $("cCalls").textContent = counters.calls;
+  }
+  function applyFx(fx = {}) {
+    for (const k in fx) S[k] = Math.max(0, Math.min(100, S[k] + fx[k]));
+  }
+
+  const fmt = (m) => {
+    const h = Math.floor(m / 60) % 24, mm = Math.floor(m % 60);
+    return String(h).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
+  };
+
+  function log(t, msg, cls = "") {
+    const d = document.createElement("div");
+    d.className = "entry " + cls;
+    d.innerHTML = `<span class="t">${fmt(t)}</span><span class="m"></span>`;
+    d.querySelector(".m").textContent = msg;
+    logEl.prepend(d);
+  }
+
+  function toast(from, msg) {
+    const d = document.createElement("div");
+    d.className = "toast";
+    d.innerHTML = "<b></b><span></span>";
+    d.querySelector("b").textContent = from;
+    d.querySelector("span").textContent = msg;
+    $("toasts").appendChild(d);
+    setTimeout(() => d.remove(), 4200);
+  }
+
+  function setNow(title, text) { $("nowTitle").textContent = title; $("nowText").textContent = text; }
+
+  // ---------- Scene ----------
+  const svgNS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs) => { const e = document.createElementNS(svgNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+  (function makeStars() {
+    const g = $("stars");
+    for (let i = 0; i < 60; i++) g.appendChild(el("circle", { cx: Math.random()*800, cy: Math.random()*220, r: Math.random()*1.4+0.3, fill: "#fff" }));
+  })();
+
+  function drawBackdrop(loc) {
+    const g = $("backdrop"); g.innerHTML = "";
+    $("ground").setAttribute("fill", LOCS[loc].ground);
+    if (loc === "estate" || loc === "garden") {
+      // Country house
+      g.appendChild(el("rect", { x: 470, y: 190, width: 250, height: 110, fill: "#c9b79a" }));
+      g.appendChild(el("polygon", { points: "460,192 595,130 730,192", fill: "#6b4f3a" }));
+      for (let i = 0; i < 5; i++) g.appendChild(el("rect", { x: 490 + i*46, y: 215, width: 22, height: 30, fill: "#f3e6a8", opacity: .85, class: "win" }));
+      g.appendChild(el("rect", { x: 580, y: 255, width: 30, height: 45, fill: "#4a3424" }));
+      // trees
+      [[90,300,60],[170,300,46],[760,300,40],[330,300,36]].forEach(([x,y,r]) => {
+        g.appendChild(el("rect", { x: x-5, y: y-30, width: 10, height: 30, fill: "#4a3424" }));
+        g.appendChild(el("circle", { cx: x, cy: y-30-r*0.6, r, fill: "#24452c" }));
+      });
+    } else if (loc === "study" || loc === "dining") {
+      // Interior: wall, window, desk/table, frames
+      g.appendChild(el("rect", { x: 0, y: 0, width: 800, height: 300, fill: loc === "study" ? "#3b2f2a" : "#40342c" }));
+      g.appendChild(el("rect", { x: 80, y: 60, width: 200, height: 150, fill: "url(#sky)", stroke: "#8b6b4a", "stroke-width": 8 }));
+      g.appendChild(el("line", { x1: 180, y1: 60, x2: 180, y2: 210, stroke: "#8b6b4a", "stroke-width": 6 }));
+      g.appendChild(el("rect", { x: 560, y: 70, width: 80, height: 60, fill: "#22304f", stroke: "#e0b44c", "stroke-width": 3 }));
+      g.appendChild(el("text", { x: 600, y: 105, "text-anchor": "middle", "font-size": 13, fill: "#e0b44c", "font-family": "system-ui" })).textContent = loc === "study" ? "F1 · 2016" : "RCB · 2008";
+      g.appendChild(el("rect", { x: 660, y: 80, width: 70, height: 50, fill: "#4b1f1f", stroke: "#e0b44c", "stroke-width": 3 }));
+      if (loc === "study") {
+        g.appendChild(el("rect", { x: 470, y: 240, width: 260, height: 14, fill: "#6b4f3a" }));
+        g.appendChild(el("rect", { x: 490, y: 254, width: 10, height: 46, fill: "#6b4f3a" }));
+        g.appendChild(el("rect", { x: 700, y: 254, width: 10, height: 46, fill: "#6b4f3a" }));
+        g.appendChild(el("rect", { x: 560, y: 200, width: 70, height: 42, rx: 3, fill: "#111", stroke: "#666" }));
+        for (let i = 0; i < 4; i++) g.appendChild(el("rect", { x: 650 + i*6, y: 232 - i*2, width: 40, height: 8, fill: "#f0f0f0", stroke: "#bbb" }));
+      } else {
+        g.appendChild(el("rect", { x: 450, y: 250, width: 300, height: 12, fill: "#7a5a40" }));
+        g.appendChild(el("rect", { x: 470, y: 262, width: 10, height: 38, fill: "#7a5a40" }));
+        g.appendChild(el("rect", { x: 720, y: 262, width: 10, height: 38, fill: "#7a5a40" }));
+        g.appendChild(el("circle", { cx: 560, cy: 244, r: 10, fill: "#c9a227" }));
+        g.appendChild(el("rect", { x: 620, y: 230, width: 16, height: 20, fill: "#c9a227" }));
+      }
+    } else if (loc === "car") {
+      // Motorway
+      g.appendChild(el("rect", { x: 0, y: 255, width: 800, height: 45, fill: "#2a2d33" }));
+      for (let i = 0; i < 10; i++) g.appendChild(el("rect", { x: i*90+20, y: 275, width: 40, height: 4, fill: "#ddd", class: "lane" }));
+      g.appendChild(el("rect", { x: 560, y: 190, width: 160, height: 46, fill: "#1f6b3a", stroke: "#fff", "stroke-width": 2 }));
+      const t = g.appendChild(el("text", { x: 640, y: 219, "text-anchor": "middle", "font-size": 16, fill: "#fff", "font-family": "system-ui", "font-weight": 700 }));
+      t.textContent = "LONDON  A1(M)";
+      g.appendChild(el("rect", { x: 250, y: 236, width: 150, height: 34, rx: 10, fill: "#101318" }));
+      g.appendChild(el("rect", { x: 280, y: 220, width: 90, height: 24, rx: 8, fill: "#1d222b" }));
+      g.appendChild(el("circle", { cx: 280, cy: 272, r: 10, fill: "#000" }));
+      g.appendChild(el("circle", { cx: 370, cy: 272, r: 10, fill: "#000" }));
+    } else if (loc === "london") {
+      const heights = [140, 190, 120, 210, 160, 230, 150, 180, 130, 200];
+      heights.forEach((h, i) => {
+        g.appendChild(el("rect", { x: i*80, y: 300-h, width: 72, height: h, fill: i % 2 ? "#2b3142" : "#323a4e" }));
+        for (let r = 0; r < Math.floor(h/30); r++) for (let c = 0; c < 3; c++)
+          g.appendChild(el("rect", { x: i*80+10+c*20, y: 300-h+12+r*30, width: 10, height: 14, fill: "#f3e6a8", opacity: .7, class: "win" }));
+      });
+      // camera flashes
+      [[120,270],[680,265]].forEach(([x,y]) => g.appendChild(el("circle", { cx: x, cy: y, r: 6, fill: "#fff", class: "flash", opacity: 0 })));
+    }
+  }
+
+  function setRain(on) {
+    const g = $("rain"); g.innerHTML = "";
+    if (!on) return;
+    for (let i = 0; i < 70; i++) {
+      const x = Math.random()*800, y = Math.random()*300;
+      g.appendChild(el("line", { x1: x, y1: y, x2: x-4, y2: y+12, stroke: "#a9c2e6", "stroke-width": 1.2, opacity: .55 }));
+    }
+  }
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function mixHex(a, b, t) {
+    const pa = [1,3,5].map(i => parseInt(a.slice(i,i+2),16)), pb = [1,3,5].map(i => parseInt(b.slice(i,i+2),16));
+    return "#" + pa.map((v,i) => Math.round(lerp(v,pb[i],t)).toString(16).padStart(2,"0")).join("");
+  }
+  // December in Hertfordshire: sunrise ~08:00, sunset ~15:50
+  const SKY = [
+    [0,     "#05070f", "#0d1426"],
+    [7*60,  "#0d1426", "#2a2f4d"],
+    [8*60,  "#5d6f9b", "#e3a77a"],
+    [10*60, "#7d93b8", "#b9c6d8"],
+    [13*60, "#8197b9", "#c3cedc"],
+    [15*60+20, "#6f6f8f", "#e09a6a"],
+    [16*60+10, "#26304f", "#5a4a6a"],
+    [17*60+30, "#0b1224", "#18213b"],
+    [24*60, "#05070f", "#0d1426"],
+  ];
+  function skyAt(m) {
+    for (let i = 0; i < SKY.length - 1; i++) {
+      const [t0,a0,b0] = SKY[i], [t1,a1,b1] = SKY[i+1];
+      if (m >= t0 && m <= t1) { const k = (m - t0) / (t1 - t0); return [mixHex(a0,a1,k), mixHex(b0,b1,k)]; }
+    }
+    return [SKY[0][1], SKY[0][2]];
+  }
+
+  function updateScene(now) {
+    const [top, bot] = skyAt(simT);
+    $("skyTop").setAttribute("stop-color", top);
+    $("skyBot").setAttribute("stop-color", bot);
+    const rise = 8*60, set = 15*60+52;
+    const dayK = (simT - rise) / (set - rise);
+    const sun = $("sun"), moon = $("moon");
+    if (dayK >= 0 && dayK <= 1) {
+      sun.setAttribute("cx", 40 + dayK*720); sun.setAttribute("cy", 250 - Math.sin(dayK*Math.PI)*150);
+      sun.setAttribute("opacity", 1);
+    } else sun.setAttribute("opacity", 0);
+    const night = simT < 7*60+30 || simT > 16*60+30;
+    moon.setAttribute("opacity", night ? 1 : 0);
+    const nk = simT > 16*60 ? (simT - 16*60) / (8*60) : (simT + 4*60) / (8*60 + 4*60);
+    moon.setAttribute("cx", 60 + Math.min(1, nk) * 680); moon.setAttribute("cy", 90);
+    $("stars").setAttribute("opacity", night ? 0.9 : 0);
+    const indoors = currentLoc === "study" || currentLoc === "dining";
+    $("sun").style.display = $("moon").style.display = $("stars").style.display = indoors ? "none" : "";
+    // windows glow at night
+    document.querySelectorAll(".win").forEach(w => w.setAttribute("opacity", night ? 0.95 : 0.35));
+    // animation bits
+    const fig = $("figure");
+    const bob = Math.sin(now / 300) * (running ? 1.5 : 0);
+    const baseX = LOCS[currentLoc].x;
+    if (currentLoc === "car") fig.setAttribute("transform", `translate(${baseX},${256}) scale(.55)`);
+    else fig.setAttribute("transform", `translate(${baseX},${300 + bob})`);
+    document.querySelectorAll(".lane").forEach((l, i) => l.setAttribute("x", ((i*90 + 20 - (now/4) % 90) + 900) % 900 - 90));
+    document.querySelectorAll(".flash").forEach((f, i) => f.setAttribute("opacity", Math.sin(now/180 + i*2) > 0.93 ? 1 : 0));
+    $("rain").setAttribute("transform", `translate(0, ${(now/12) % 24})`);
+  }
+
+  let bubbleTimer = null;
+  function say(text) {
+    const g = $("bubbleG"), t = $("bubbleText"), r = $("bubbleRect");
+    t.textContent = text;
+    const w = Math.max(80, text.length * 7.6 + 24);
+    const x = Math.min(780 - w, Math.max(20, LOCS[currentLoc].x - w / 2)), y = currentLoc === "car" ? 168 : 190;
+    r.setAttribute("x", x); r.setAttribute("y", y); r.setAttribute("width", w);
+    t.setAttribute("x", x + 12); t.setAttribute("y", y + 22);
+    g.setAttribute("opacity", 1);
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => g.setAttribute("opacity", 0), 4000);
+  }
+
+  function goTo(loc) {
+    if (loc === "@dynamic") loc = flags.london ? "london" : "study";
+    if (loc === currentLoc) return;
+    currentLoc = loc;
+    drawBackdrop(loc);
+    $("locLabel").textContent = LOCS[loc].name;
+    $("sceneTitle").textContent = LOCS[loc].name;
+  }
+
+  // ---------- Timeline ticks ----------
+  function buildTimeline() {
+    const tl = $("timeline");
+    tl.querySelectorAll(".tick").forEach(t => t.remove());
+    EVENTS.forEach(e => {
+      const d = document.createElement("div");
+      d.className = "tick" + (e.choice ? " choice" : "");
+      d.style.left = ((e.t - START) / (END - START) * 100) + "%";
+      d.title = fmt(e.t) + " " + (e.title || e.choice.title);
+      tl.appendChild(d);
+    });
+  }
+
+  // ---------- Event handling ----------
+  let evIdx = 0, notifIdx = 0;
+
+  function fireEvent(e) {
+    goTo(e.loc);
+    setRain(!!e.rain && currentLoc === "garden");
+    if (e.choice) { openChoice(e); return; }
+    applyFx(e.fx);
+    if (e.fees) counters.fees += e.fees;
+    setNow(e.title, e.text);
+    log(e.t, e.title + ": " + e.text);
+    if (e.say) say(e.say);
+    if (e.numbers) numbersBubble();
+    if (e.t === EVENTS[EVENTS.length - 1].t) setTimeout(() => endDay(), 900);
+    updateMeters();
+  }
+
+  function numbersBubble() {
+    say("₹6,203 cr owed… ₹14,131 cr recovered…");
+  }
+
+  function openChoice(e) {
+    running = false; updatePlayBtn();
+    const c = e.choice;
+    const dlg = $("dialog");
+    dlg.innerHTML = `<div class="when">${fmt(e.t)} · YOUR CALL</div><h3></h3><p></p><div class="opts"></div>`;
+    dlg.querySelector("h3").textContent = c.title;
+    dlg.querySelector("p").textContent = c.text;
+    const opts = dlg.querySelector(".opts");
+    c.opts.forEach(o => {
+      const b = document.createElement("button");
+      b.innerHTML = "<strong></strong><small></small>";
+      b.querySelector("strong").textContent = o.label;
+      b.querySelector("small").textContent = o.sub;
+      b.onclick = () => choose(e, o);
+      opts.appendChild(b);
+    });
+    $("modal").classList.add("open");
+    setNow(c.title, c.text);
+    opts.querySelector("button").focus();
+  }
+
+  function choose(e, o) {
+    $("modal").classList.remove("open");
+    applyFx(o.fx);
+    counters.posts += o.posts || 0;
+    counters.replies += o.replies || 0;
+    counters.fees += o.fees || 0;
+    counters.calls += o.calls || 0;
+    if (o.flag) flags[o.flag] = true;
+    if (o.goLondon) { flags.london = true; goTo("london"); }
+    log(e.t, o.log, "choice");
+    setNow(o.label, o.log);
+    // replies keep trickling in after a post
+    if (o.replies) trickle(o.replies);
+    updateMeters();
+    running = true; lastTs = null; updatePlayBtn();
+  }
+
+  function trickle(total) {
+    let added = 0;
+    const step = Math.ceil(total / 25);
+    const iv = setInterval(() => {
+      if (added >= total * 0.6) return clearInterval(iv);
+      counters.replies += step; added += step; updateMeters();
+    }, 400);
+  }
+
+  // ---------- Endings ----------
+  function endDay() {
+    if (finished) return;
+    finished = true; running = false; updatePlayBtn();
+    let title, blurb;
+    if (S.heat >= 80) {
+      title = "Trending in India (again)";
+      blurb = "By the time he falls asleep, three news channels have panels debating his day. Nothing in the legal files has moved, but the internet is wide awake.";
+    } else if (S.calm >= 75 && S.heat < 45) {
+      title = "The lawyers' favourite Tuesday";
+      blurb = "No viral posts, no paparazzi, nothing new for the Indian news. His solicitors would frame this day if they could.";
+    } else if (S.nostalgia >= 85) {
+      title = "Fly the Good Times";
+      blurb = "Most of the day was spent somewhere between 2008 and 2016: on podiums, in stadiums, in first class. The present carried on without him.";
+    } else if (S.mood >= 80) {
+      title = "Good times, actually";
+      blurb = "Family, F1 and a birthday on the way. For one December day, the cases stayed in their folders.";
+    } else {
+      title = "Status: unchanged";
+      blurb = "A day like most others since 2016: some posts, some paperwork, a lot of waiting. The extradition file and the bank claims are exactly where they were this morning.";
+    }
+    const dlg = $("dialog");
+    dlg.innerHTML = `<div class="when">23:59 · END OF DAY</div><h3></h3><p></p>
+      <ul class="summary-list">
+        <li>Posts on X: <b>${counters.posts}</b>, replies received: <b>${counters.replies.toLocaleString("en-GB")}</b></li>
+        <li>Imagined legal fees: <b>£${counters.fees.toLocaleString("en-GB")}</b></li>
+        <li>Final mood ${Math.round(S.mood)}, media heat ${Math.round(S.heat)}, nostalgia ${Math.round(S.nostalgia)}, calm ${Math.round(S.calm)}</li>
+        <li>Days in the UK since 2 March 2016: <b>${daysSince()}</b></li>
+      </ul>
+      <div class="opts"><button class="primary" id="again">Live it again with different choices</button><button id="closeEnd">Close</button></div>`;
+    dlg.querySelector("h3").textContent = "Ending: " + title;
+    dlg.querySelector("p").textContent = blurb;
+    $("modal").classList.add("open");
+    $("again").onclick = () => { $("modal").classList.remove("open"); reset(); start(); };
+    $("closeEnd").onclick = () => $("modal").classList.remove("open");
+    log(END, "Ending: " + title, "choice");
+  }
+  function daysSince() {
+    const a = Date.UTC(2016, 2, 2), b = Date.UTC(2026, 11, 15);
+    return Math.round((b - a) / 86400000).toLocaleString("en-GB");
+  }
+
+  // ---------- Loop ----------
+  function tick(ts) {
+    if (running && !finished) {
+      if (lastTs != null) {
+        const dt = Math.min(0.25, (ts - lastTs) / 1000);
+        const prevT = simT;
+        simT = Math.min(END, simT + dt * BASE_RATE * speed);
+        S.battery = Math.max(1, S.battery - dt * 0.03 * speed);
+        // notifications
+        while (notifIdx < NOTIFS.length && NOTIFS[notifIdx].t <= simT) {
+          const n = NOTIFS[notifIdx++];
+          toast(n.from, n.msg); log(n.t, n.from + ": " + n.msg, "notif");
+        }
+        // events
+        while (evIdx < EVENTS.length && EVENTS[evIdx].t <= simT) {
+          const e = EVENTS[evIdx++];
+          simT = Math.max(prevT, e.t);
+          fireEvent(e);
+          if (!running) break;
+        }
+        if (simT >= END && !finished) endDay();
+        updateMeters();
+      }
+      lastTs = ts;
+    } else lastTs = null;
+    $("clock").firstChild.nodeValue = fmt(simT);
+    $("progress").style.width = ((simT - START) / (END - START) * 100) + "%";
+    updateScene(ts);
+    requestAnimationFrame(tick);
+  }
+
+  // ---------- Controls ----------
+  function updatePlayBtn() {
+    const b = $("playBtn");
+    if (finished) b.textContent = "✔ Day over";
+    else if (running) b.textContent = "❚❚ Pause";
+    else b.textContent = simT === START ? "▶ Start the day" : "▶ Resume";
+  }
+  function start() { if (finished) return; running = true; lastTs = null; updatePlayBtn(); if (simT === START) log(START, "06:00. Another day in Hertfordshire begins."); }
+  $("playBtn").onclick = () => { if ($("modal").classList.contains("open")) return; running ? (running = false, updatePlayBtn()) : start(); };
+  document.querySelectorAll(".speed").forEach(b => b.onclick = () => {
+    speed = +b.dataset.speed;
+    document.querySelectorAll(".speed").forEach(x => x.classList.toggle("active", x === b));
+  });
+  $("nextBtn").onclick = () => {
+    if (finished || $("modal").classList.contains("open") || evIdx >= EVENTS.length) return;
+    if (simT === START) log(START, "06:00. Another day in Hertfordshire begins.");
+    simT = EVENTS[evIdx].t - 0.01; running = true; lastTs = null; updatePlayBtn();
+  };
+  $("resetBtn").onclick = reset;
+
+  function reset() {
+    S = initial(); counters = { posts: 0, replies: 0, fees: 0, calls: 0 }; flags = {};
+    simT = START; evIdx = 0; notifIdx = 0; finished = false; running = false;
+    logEl.innerHTML = ""; $("modal").classList.remove("open");
+    currentLoc = ""; goTo("estate"); setRain(false);
+    setNow("Press start", "The simulation runs from 06:00 to midnight. Now and then the day stops and you choose what he does next. Your choices move the meters and decide how the day ends.");
+    updateMeters(); updatePlayBtn();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !$("modal").classList.contains("open")) { e.preventDefault(); $("playBtn").click(); }
+  });
+
+  renderMeters();
+  buildTimeline();
+  reset();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

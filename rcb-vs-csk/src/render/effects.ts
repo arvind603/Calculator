@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BAT_Z, IDEAL_TAP_DIST } from '../sim/field';
+import { BAT_Z, IDEAL_TAP_DIST, STRIKER_STUMPS_Z } from '../sim/field';
+import type { BowlKind } from '../sim/types';
 import type { Vec3 } from '../sim/types';
 import { glowTexture } from './stadium';
 
@@ -245,5 +246,51 @@ export class TargetMarker {
     this.t += dt;
     const s = 1 + Math.sin(this.t * 6) * 0.08;
     this.ring.scale.set(s, s, 1);
+  }
+}
+
+/** Length areas on the pitch while the player aims a delivery. */
+export const LENGTHS: Record<BowlKind, { name: string; from: number; to: number; color: number }[]> = {
+  pace: [
+    { name: 'Yorker', from: 0.6, to: 2.6, color: 0xb26bff },
+    { name: 'Full', from: 2.6, to: 5.2, color: 0x2ecc71 },
+    { name: 'Good', from: 5.2, to: 7.6, color: 0x3d8bff },
+    { name: 'Short', from: 7.6, to: 10.4, color: 0xffb020 },
+    { name: 'Bouncer', from: 10.4, to: 12.5, color: 0xff4d4f },
+  ],
+  spin: [
+    { name: 'Yorker', from: 0.6, to: 2.6, color: 0xb26bff },
+    { name: 'Full', from: 2.6, to: 3.8, color: 0x2ecc71 },
+    { name: 'Good', from: 3.8, to: 6.2, color: 0x3d8bff },
+    { name: 'Short', from: 6.2, to: 10.4, color: 0xffb020 },
+  ],
+};
+
+export class LengthBands {
+  readonly group = new THREE.Group();
+  private kind: BowlKind | null = null;
+
+  constructor() {
+    this.group.visible = false;
+  }
+
+  show(kind: BowlKind | null) {
+    this.group.visible = kind !== null;
+    if (!kind || kind === this.kind) return;
+    this.kind = kind;
+    for (const c of [...this.group.children]) {
+      this.group.remove(c);
+      (c as THREE.Mesh).geometry.dispose();
+    }
+    for (const b of LENGTHS[kind]) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.0, b.to - b.from - 0.04),
+        new THREE.MeshBasicMaterial({ color: b.color, transparent: true, opacity: 0.2, depthWrite: false }),
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(0, 0.011, STRIKER_STUMPS_Z + (b.from + b.to) / 2);
+      m.renderOrder = 1;
+      this.group.add(m);
+    }
   }
 }

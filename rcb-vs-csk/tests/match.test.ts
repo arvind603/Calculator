@@ -452,3 +452,33 @@ describe('super over', () => {
     expect(m.current.score).toBe(6);
   });
 });
+
+describe('saving a match in progress', () => {
+  it('restores the same state and the match goes on', () => {
+    const m = new Match({ ...config(2), venue: 'chennai', dew: true });
+    m.setBowler(m.eligibleBowlers()[0].id);
+    m.applyBall({ runsBat: 4, boundary: 4 });
+    m.applyBall({ runsBat: 1 });
+    m.applyBall({ runsBat: 0, wicket: { kind: 'bowled', batterId: m.current.strikerId! } });
+    m.useReview('CSK', false);
+    const r = Match.fromJSON(JSON.parse(JSON.stringify(m)));
+    expect(r.current.score).toBe(5);
+    expect(r.current.wickets).toBe(1);
+    expect(r.current.legalBalls).toBe(3);
+    expect(r.current.strikerId).toBe(m.current.strikerId);
+    expect(r.current.bowlerId).toBe(m.current.bowlerId);
+    expect(r.reviewsLeft('CSK')).toBe(1);
+    expect(r.conditions()).toEqual(m.conditions());
+    for (let i = 0; i < 3; i++) r.applyBall({ runsBat: 1 });
+    expect(r.needsBowler).toBe(true);
+    expect(r.current.score).toBe(8);
+  });
+
+  it('rejects bad data', () => {
+    expect(() => Match.fromJSON({ config: config(2), innings: [] })).toThrow();
+    const m = new Match(config(2));
+    const d = JSON.parse(JSON.stringify(m));
+    d.innings[0].bat[0].id = 'nobody';
+    expect(() => Match.fromJSON(d)).toThrow();
+  });
+});

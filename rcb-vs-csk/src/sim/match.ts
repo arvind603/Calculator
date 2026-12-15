@@ -117,6 +117,24 @@ export class Match {
     else this.innings.push(this.newInnings(config.battingFirst, null));
   }
 
+  /** Plain data for saving a match in progress. */
+  toJSON(): { config: MatchConfig; innings: Innings[] } {
+    return { config: this.config, innings: this.innings };
+  }
+
+  /** Restores a match from toJSON() data (after JSON.parse). */
+  static fromJSON(d: { config: MatchConfig; innings: Innings[] }): Match {
+    if (!d || !d.config || !Array.isArray(d.innings) || d.innings.length < 1 || d.innings.length > 2) throw new Error('Bad match data');
+    const m = new Match(d.config);
+    m.innings.length = 0;
+    m.innings.push(...d.innings);
+    for (const inn of m.innings) {
+      for (const c of [...inn.bat]) m.player(c.id);
+      for (const c of [...inn.bowl]) m.player(c.id);
+    }
+    return m;
+  }
+
   // ---------- Queries ----------
 
   get current(): Innings {

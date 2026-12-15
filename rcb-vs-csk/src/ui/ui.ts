@@ -44,6 +44,32 @@ export interface UIHandlers {
   next(): void;
   skipReplay(): void;
   uiClick(): void;
+  setting(key: keyof Settings, value: string): void;
+  rematch(): void;
+  nets(): void;
+  netsBowler(kind: 'pace' | 'spin'): void;
+  netsSlow(): void;
+  resumeMatch(): void;
+}
+
+export interface Settings {
+  replays: 'all' | 'wickets' | 'off';
+  speed: 'normal' | 'fast';
+  haptics: boolean;
+  fieldMap: boolean;
+}
+
+export interface CoachView {
+  step: number;
+  steps: number;
+  title: string;
+  text: string;
+  progress: string;
+  stats: string;
+  bowler: string;
+  kind: 'pace' | 'spin';
+  slow: boolean;
+  done: boolean;
 }
 
 const ICON = {
@@ -85,6 +111,7 @@ export class UI {
     this.h = handlers;
     this.hud = el(`<div class="hud hidden">
       <div class="sb" data-q="sb"></div>
+      <div class="coach hidden" data-q="coach"></div>
       <div class="hud-btns">
         <button class="icon-btn" data-act="sound" aria-label="Sound on or off" data-q="soundBtn">${ICON.soundOn}</button>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
@@ -134,8 +161,10 @@ export class UI {
           <button data-shot="loft" class="loft">LOFT<small>risk for six</small></button>
         </div>
       </div>
+      <div class="lenlabels hidden" data-q="lenLabels"></div>
       <div class="bowlpanel hidden" data-q="bowlpanel">
         <div class="who" data-q="bowlWho"></div>
+        <div class="aimtext" data-q="aimText"></div>
         <div class="seg small" data-q="fieldSeg"></div>
         <div class="seg" data-q="varSeg"></div>
         <div class="meter" data-q="meter"><div class="nb">NO-BALL</div><div class="needle" data-q="needle"></div></div>
@@ -156,7 +185,7 @@ export class UI {
   // ---------- Events ----------
 
   private onClick(e: Event) {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-shot],[data-var],[data-plan],[data-opt],[data-pl],[data-bowler],[data-tab],[data-scenario]');
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-shot],[data-var],[data-plan],[data-opt],[data-pl],[data-bowler],[data-tab],[data-scenario],[data-set]');
     if (!t) return;
     const d = t.dataset;
     if (d.act !== 'run') this.h.uiClick();
@@ -164,6 +193,15 @@ export class UI {
     if (d.var) return this.h.variation(d.var as Variation);
     if (d.plan) return this.h.fieldPlan(d.plan as FieldPlan);
     if (d.scenario) return this.h.scenario(d.scenario);
+    if (d.set) {
+      const [k, v] = d.set.split(':');
+      if (k === 'sound') {
+        this.setSound(v === 'on');
+        this.h.sound(this.soundOn);
+      } else this.h.setting(k as keyof Settings, v);
+      t.parentElement!.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b === t));
+      return;
+    }
     if (d.bowler) return this.h.pickBowler(d.bowler);
     if (d.pl) return this.xiTap(d.pl);
     if (d.tab) return this.showTab(Number(d.tab));
@@ -178,6 +216,8 @@ export class UI {
         if (note) note.textContent = VENUES[this.opts.venue].note;
       }
       if (k === 'dew') this.opts.dew = v === 'on';
+      const sub = this.screen?.querySelector<HTMLElement>('[data-startsub]');
+      if (sub) sub.textContent = this.startSummary();
       t.parentElement!.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b === t));
       this.h.options({ ...this.opts });
       return;
@@ -222,6 +262,20 @@ export class UI {
         return this.h.openScenarios();
       case 'menu':
         return this.h.quit();
+      case 'settings':
+        return this.showSettings();
+      case 'rematch':
+        return this.h.rematch();
+      case 'nets':
+        return this.h.nets();
+      case 'netsPace':
+        return this.h.netsBowler('pace');
+      case 'netsSpin':
+        return this.h.netsBowler('spin');
+      case 'netsSlow':
+        return this.h.netsSlow();
+      case 'resumeMatch':
+        return this.h.resumeMatch();
       case 'reviewYes':
         return this.h.review(true);
       case 'reviewNo':
@@ -261,19 +315,40 @@ export class UI {
     this.opts = { ...o };
   }
 
+  private settings: Settings = { replays: 'all', speed: 'normal', haptics: true, fieldMap: true };
+  private menuExtras: { resume: string; firstTime: boolean } = { resume: '', firstTime: false };
+
+  setSettings(st: Settings) {
+    this.settings = { ...st };
+  }
+
+  /** resume: a short line about a match that the player can continue. firstTime: show the nets offer. */
+  setMenuExtras(x: { resume: string; firstTime: boolean }) {
+    this.menuExtras = { ...x };
+  }
+
+  private startSummary(): string {
+    const o = this.opts;
+    return `${o.overs} overs · ${o.batFirst ? 'bat first' : 'bowl first'} · ${VENUES[o.venue].name}${o.dew ? ' · dew' : ''} · ${o.difficulty}`;
+  }
+
   showMenu(xi: Player[], record = '') {
     if (record) this.record = record;
     this.xi = [...xi];
     this.hud.classList.add('hidden');
     this.setSheet(null);
     const o = this.opts;
+    const x = this.menuExtras;
     const sel = (c: boolean) => (c ? 'class="sel"' : '');
     this.setScreen(
-      el(`<div class="screen"><div class="inner">
+      el(`<div class="screen menu"><div class="inner">
       <div class="title">
         <div class="vs"><span class="a">RCB</span><span class="v">vs</span><span class="b">CSK</span></div>
         <p>You play as Royal Challengers Bengaluru. The computer plays as Chennai Super Kings.</p>
       </div>
+      ${x.resume ? `<button class="banner-card resume" data-act="resumeMatch"><b>Continue your match</b><span>${esc(x.resume)}</span><i>▶</i></button>` : ''}
+      ${x.firstTime ? `<button class="banner-card learn" data-act="nets"><b>New to the game?</b><span>Learn to bat in the nets. It takes about two minutes.</span><i>▶</i></button>` : ''}
+      <div class="menu-grid">
       <div class="card"><h3>You start with</h3>
         <div class="opts">
           <button data-opt="first:bat" ${sel(o.batFirst)}>Bat first</button>
@@ -301,16 +376,86 @@ export class UI {
           <button data-opt="diff:hard" ${sel(o.difficulty === 'hard')}>Hard<small>tight timing</small></button>
         </div>
       </div>
-      <button class="cta" data-act="start">START MATCH</button>
-      <button class="cta gold" data-act="scenarios">SCENARIOS<small class="cta-sub">${this.starTotal()} of ${SCENARIOS.length * 3} stars</small></button>
+      </div>
+      <div class="menu-cta">
+        <button class="cta" data-act="start">START MATCH<small class="cta-sub" data-startsub>${esc(this.startSummary())}</small></button>
+        <div class="row">
+          <button class="cta gold" data-act="scenarios">SCENARIOS<small class="cta-sub">${this.starTotal()} of ${SCENARIOS.length * 3} stars</small></button>
+          <button class="cta dark" data-act="nets">NETS<small class="cta-sub">practise batting</small></button>
+        </div>
+      </div>
       ${this.record ? `<div class="card record"><h3>Your record</h3>${this.record}</div>` : ''}
       <div class="row">
-        <button class="ghost" data-act="xi">Change RCB XI</button>
+        <button class="ghost" data-act="xi">RCB XI</button>
         <button class="ghost" data-act="help">How to play</button>
-        <button class="ghost" data-act="sound" data-soundlabel>${this.soundOn ? 'Sound: on' : 'Sound: off'}</button>
+        <button class="ghost" data-act="settings">Settings</button>
       </div>
     </div></div>`),
     );
+  }
+
+  showSettings() {
+    const st = this.settings;
+    const sel = (c: boolean) => (c ? 'class="sel"' : '');
+    this.setSheet(
+      el(`<div class="sheet"><h2>Settings</h2>
+        <div class="card"><h3>Replays</h3>
+          <div class="opts">
+            <button data-set="replays:all" ${sel(st.replays === 'all')}>All<small>wickets and sixes</small></button>
+            <button data-set="replays:wickets" ${sel(st.replays === 'wickets')}>Wickets</button>
+            <button data-set="replays:off" ${sel(st.replays === 'off')}>Off</button>
+          </div>
+        </div>
+        <div class="card"><h3>Game speed</h3>
+          <div class="opts">
+            <button data-set="speed:normal" ${sel(st.speed === 'normal')}>Normal</button>
+            <button data-set="speed:fast" ${sel(st.speed === 'fast')}>Fast<small>shorter pauses</small></button>
+          </div>
+          <p class="note">You can also tap the screen after a ball to go on at once.</p>
+        </div>
+        <div class="card"><h3>Sound and vibration</h3>
+          <div class="opts">
+            <button data-set="sound:on" ${sel(this.soundOn)}>Sound on</button>
+            <button data-set="sound:off" ${sel(!this.soundOn)}>Sound off</button>
+          </div>
+          <div class="opts">
+            <button data-set="haptics:on" ${sel(st.haptics)}>Vibration on<small>phones only</small></button>
+            <button data-set="haptics:off" ${sel(!st.haptics)}>Vibration off</button>
+          </div>
+        </div>
+        <div class="card"><h3>Field map</h3>
+          <div class="opts">
+            <button data-set="fieldMap:on" ${sel(st.fieldMap)}>Show</button>
+            <button data-set="fieldMap:off" ${sel(!st.fieldMap)}>Hide</button>
+          </div>
+        </div>
+        <button class="cta gold" data-act="closeSheet">DONE</button>
+      </div>`),
+    );
+  }
+
+  // ---------- Nets ----------
+
+  coach(v: CoachView | null) {
+    const n = this.q.coach;
+    n.classList.toggle('hidden', !v);
+    this.q.sb.classList.toggle('hidden', !!v);
+    this.hud.classList.toggle('nets', !!v);
+    if (!v) return;
+    const dots = Array.from({ length: v.steps }, (_, i) => `<i class="${i < v.step ? 'done' : i === v.step ? 'now' : ''}"></i>`).join('');
+    const html = `
+      <div class="coach-head"><b>NETS</b><span>${esc(v.bowler)}</span><span class="dots">${dots}</span></div>
+      <div class="coach-title">${esc(v.title)}</div>
+      <div class="coach-text">${esc(v.text)}</div>
+      ${v.progress ? `<div class="coach-progress">${esc(v.progress)}</div>` : ''}
+      ${v.done ? '<button class="cta" data-act="start">START A MATCH</button>' : ''}
+      <div class="coach-row">
+        <button class="chipbtn ${v.kind === 'pace' ? 'sel' : ''}" data-act="netsPace">Pace</button>
+        <button class="chipbtn ${v.kind === 'spin' ? 'sel' : ''}" data-act="netsSpin">Spin</button>
+        <button class="chipbtn ${v.slow ? 'sel' : ''}" data-act="netsSlow">Slow motion</button>
+        <span class="coach-stats">${esc(v.stats)}</span>
+      </div>`;
+    if (n.innerHTML !== html) n.innerHTML = html;
   }
 
   setStars(stars: Record<string, number>) {
@@ -550,7 +695,7 @@ export class UI {
       el(`<div class="sheet"><h2>Paused</h2>
         <button class="cta" data-act="resume">RESUME</button>
         <div class="row">
-          <button class="ghost" data-act="sound" data-soundlabel>${this.soundOn ? 'Sound: on' : 'Sound: off'}</button>
+          <button class="ghost" data-act="settings">Settings</button>
           <button class="ghost" data-act="quit">Quit to menu</button>
         </div>
         ${this.helpHtml()}
@@ -794,7 +939,8 @@ export class UI {
       .join('');
     this.q.fieldSeg.classList.toggle('hidden', stage !== 'aim');
     this.q.bowlWho.textContent =
-      stage === 'aim' ? `${bowler.name}: select a variation, tap the pitch, then press BOWL` : stage === 'meter' ? 'Stop the meter near the centre' : '';
+      stage === 'aim' ? `${bowler.name} · ${bowler.bowl!.label}` : stage === 'meter' ? 'Stop the meter near the centre' : '';
+    this.q.aimText.classList.toggle('hidden', stage !== 'aim');
     this.q.varSeg.innerHTML = VARIATIONS[kind]
       .map((v) => `<button data-var="${v}" class="${v === variation ? 'sel' : ''}">${VARIATION_LABEL[v].toUpperCase()}</button>`)
       .join('');
@@ -803,6 +949,33 @@ export class UI {
     const btn = this.q.bowlBtn as HTMLButtonElement;
     btn.textContent = stage === 'aim' ? 'BOWL' : 'STOP';
     btn.classList.toggle('hidden', stage === 'done');
+  }
+
+  /** The target of the delivery, for example "Good length · off stump". */
+  setAimText(text: string) {
+    if (this.q.aimText.textContent !== text) this.q.aimText.textContent = text;
+  }
+
+  /** Names of the length areas on the pitch, at screen positions. */
+  lengthLabels(items: { text: string; x: number; y: number; color: string }[] | null) {
+    const host = this.q.lenLabels;
+    host.classList.toggle('hidden', !items);
+    if (!items) return;
+    while (host.children.length < items.length) host.appendChild(document.createElement('span'));
+    while (host.children.length > items.length) host.lastElementChild!.remove();
+    items.forEach((it, i) => {
+      const n = host.children[i] as HTMLElement;
+      if (n.textContent !== it.text) n.textContent = it.text;
+      n.style.transform = `translate(${Math.round(it.x)}px, ${Math.round(it.y)}px) translate(-100%, -50%)`;
+      n.style.borderColor = it.color;
+    });
+  }
+
+  /** Screen rectangle of a control, or null if it is hidden. */
+  rect(name: 'bowlpanel' | 'batpanel' | 'sb'): DOMRect | null {
+    const n = this.q[name];
+    if (!n || n.classList.contains('hidden')) return null;
+    return n.getBoundingClientRect();
   }
 
   /** pos: 0 to 1 along the meter. */
@@ -895,7 +1068,10 @@ export class UI {
         <div class="result-line ${res.winner === 'tie' ? '' : won ? 'win' : 'lose'}">${esc(res.text)}</div>
         <p class="sub">${line(a)} · ${line(b)}${superOver ? `<br>Super over: ${superOver.innings.map((i) => `${i.battingTeam} ${i.score}/${i.wickets}`).join(' · ')}` : ''}</p>
         ${potm ? `<div class="card potm"><div class="star">★</div><div><span>Player of the match</span><b>${esc(potm.player.name)} (${potm.team})</b><span>${esc(potm.line)}</span></div></div>` : ''}
-        <button class="cta" data-act="quit">PLAY AGAIN</button>
+        <div class="row">
+          <button class="cta" data-act="rematch">PLAY AGAIN<small class="cta-sub">same settings</small></button>
+          <button class="ghost" data-act="quit">Change settings</button>
+        </div>
         <div class="tabs">
           <button data-tab="0" class="sel">${match.team(a.battingTeam).short} innings</button>
           <button data-tab="1">${match.team(b.battingTeam).short} innings</button>

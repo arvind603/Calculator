@@ -271,3 +271,84 @@ ul.goals li.no { color: var(--dim); }
 .drs-decision.call { color: #ffd27f; }
 @keyframes drsIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .drs-row { animation: none; } }
+
+/* ---------- Aiming ---------- */
+.aimtext { text-align: center; font-size: 15px; font-weight: 900; letter-spacing: 0.02em; text-shadow: 0 1px 4px #000; min-height: 18px; }
+.lenlabels { position: absolute; left: 0; top: 0; }
+.lenlabels span { position: absolute; left: 0; top: 0; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #fff;
+  background: rgba(8, 10, 20, 0.62); border: 1.5px solid #fff; border-radius: 8px; padding: 2px 6px; white-space: nowrap; text-shadow: 0 1px 2px #000; }
+
+/* ---------- Phone landscape: controls on the right, so that the pitch stays visible ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .bowlpanel { left: auto; right: calc(10px + var(--sar)); bottom: calc(10px + var(--sab)); transform: none; width: min(300px, 42vw); gap: 5px; }
+  .bowlpanel .seg button { min-height: 36px; font-size: 11px; }
+  .bowlpanel .cta { min-height: 44px; font-size: 15px; }
+  .drs { left: auto; right: calc(10px + var(--sar)); bottom: auto; top: calc(58px + var(--sat)); transform: none; width: min(300px, 40vw); }
+  .offer { left: auto; right: calc(10px + var(--sar)); transform: none; width: min(320px, 44vw); }
+  .radar { right: auto; left: calc(8px + var(--sal)); top: auto; bottom: calc(10px + var(--sab)); }
+  .speed { top: calc(54px + var(--sat)); }
+}
+
+/* ---------- Menu ---------- */
+.menu-grid { display: flex; flex-direction: column; gap: 12px; }
+.menu-cta { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 8px; margin: 0 -14px; padding: 10px 14px calc(12px + var(--sab));
+  background: linear-gradient(180deg, rgba(6, 8, 16, 0), rgba(6, 8, 16, 0.92) 30%); }
+.cta.dark { background: linear-gradient(180deg, #2a3350, #182036); color: #fff; }
+.banner-card { pointer-events: auto; position: relative; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 12px 44px 12px 14px; border-radius: 14px; border: 1px solid var(--line); }
+.banner-card b { font-size: 15px; }
+.banner-card span { font-size: 12px; color: #dfe3ec; }
+.banner-card i { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 18px; }
+.banner-card.resume { background: linear-gradient(90deg, rgba(200, 16, 46, 0.55), rgba(200, 16, 46, 0.2)); border-color: rgba(255, 90, 110, 0.6); }
+.banner-card.learn { background: linear-gradient(90deg, rgba(43, 127, 255, 0.5), rgba(43, 127, 255, 0.15)); border-color: rgba(120, 170, 255, 0.6); }
+.banner-card:active { transform: scale(0.99); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .menu .inner { width: min(880px, 100%); gap: 10px; }
+  .menu .title .vs { font-size: 40px; }
+  .menu .title p { display: none; }
+  .menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+  .menu-grid .card { padding: 9px 10px; }
+  .menu-grid .note { display: none; }
+  .menu-grid .opts button { min-height: 40px; }
+  .menu-cta { flex-direction: row; }
+  .menu-cta > * { flex: 1; }
+}
+
+/* ---------- Nets coach ---------- */
+.coach { pointer-events: auto !important; position: absolute; top: calc(6px + var(--sat)); left: calc(6px + var(--sal)); right: calc(98px + var(--sar)); max-width: 440px;
+  background: var(--panel); border: 1px solid rgba(120, 170, 255, 0.45); border-radius: 12px; padding: 9px 11px; display: flex; flex-direction: column; gap: 5px; backdrop-filter: blur(6px); }
+.coach-head { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--dim); }
+.coach-head b { color: #9fc3ff; letter-spacing: 0.14em; }
+.coach-head .dots { margin-left: auto; display: flex; gap: 4px; }
+.coach-head .dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.18); }
+.coach-head .dots i.done { background: var(--good); }
+.coach-head .dots i.now { background: #9fc3ff; box-shadow: 0 0 0 2px rgba(159, 195, 255, 0.35); }
+.coach-title { font-size: 16px; font-weight: 900; }
+.coach-text { font-size: 13px; line-height: 1.4; color: #e6e9f0; }
+.coach-progress { font-size: 12px; font-weight: 800; color: #ffd34d; }
+.coach-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.chipbtn { pointer-events: auto; min-height: 34px; padding: 0 12px; border-radius: 17px; font-size: 12px; font-weight: 800; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
+.chipbtn.sel { background: #fff; color: #10131f; }
+.coach-stats { margin-left: auto; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.coach .cta { min-height: 44px; font-size: 15px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .coach { max-width: 360px; padding: 7px 9px; gap: 3px; }
+  .coach-text { font-size: 12px; }
+}
+
+/* ---------- Boot screen ---------- */
+.sheet .card { width: min(520px, 100%); }
+
+/* Sheets are above the menu buttons. In the nets, the coach card is taller than the scoreboard. */
+.sheet { z-index: 6; }
+.hud.nets .speed { top: calc(232px + var(--sat)); }
+.hud.nets .mile { top: calc(240px + var(--sat)); }
+.hud.nets .toast { top: 42%; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud.nets .speed { top: calc(54px + var(--sat)); }
+  .hud.nets .mile { top: auto; bottom: calc(110px + var(--sab)); }
+  .hud.nets .toast { top: 45%; left: 62%; }
+}
+
+/* Keyboard focus is visible. Touch targets are at least 40 px. */
+button:focus-visible { outline: 2px solid #ffd34d; outline-offset: 2px; }
+.chipbtn { min-height: 40px; }

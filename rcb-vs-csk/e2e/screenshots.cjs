@@ -7,11 +7,12 @@ const { startServer, GL_ARGS } = require('./server.cjs');
 
 const SIZES = [
   ['phone', 390, 780],
+  ['landscape', 844, 390],
   ['desktop', 1280, 720],
 ];
 
 async function capture(browser, url, name, w, h, out) {
-  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1, hasTouch: name === 'phone' });
+  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1, hasTouch: name !== 'desktop' });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));

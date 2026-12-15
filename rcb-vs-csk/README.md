@@ -17,10 +17,10 @@ npm run preview    # serve the production build
 ## Tests
 
 ```
-npm test           # unit tests for the simulation (88 tests)
+npm test           # unit tests for the simulation (90 tests)
 npm run balance    # balance check: a bot plays many matches and prints runs per over
-npm run e2e        # headless browser tests: full matches, a super over, DRS reviews, scenarios
-npm run screenshots  # saves screenshots at 390 x 780 and 1280 x 720 in e2e/out
+npm run e2e        # headless browser tests: full matches, a super over, DRS reviews, scenarios, nets, resume, layouts
+npm run screenshots  # saves screenshots at 390 x 780, 844 x 390 (phone landscape) and 1280 x 720 in e2e/out
 ```
 
 The browser tests need Playwright with Chromium (`npx playwright install chromium`).
@@ -47,6 +47,12 @@ Reviews: D = review, A = accept.
 Other: P or Esc = pause, M = sound.
 
 ## Features
+
+- **Nets.** Five short lessons teach batting: timing, off side, leg side, lofted shots and running. The coach card shows the next step. Slow motion is on for new players. Pace or spin.
+- **Continue a match.** The game saves the match after each ball. After a reload, or if the phone closes the tab, the menu shows "Continue your match".
+- **Faster play.** Tap the screen after a ball to go on at once, or tap during a replay to end it. Settings: replays (all, wickets only, off), game speed (normal, fast), sound, vibration, field map.
+- **Aiming.** The length areas (yorker to bouncer) show on the pitch, and the target shows in words ("Good length · off stump"). Drag your finger to move the target. The camera keeps the whole pitch clear of the controls, also on a phone held sideways.
+- **Play again** starts a new match with the same settings.
 
 - **Grounds.** Bengaluru has short boundaries and a flat pitch: high scores. Chennai has a big ground and a slow, dry pitch: spin turns more, the ball comes on slower and lower. Each ground has its own crowd colours.
 - **Dew.** With dew on, the ball gets wet in the second innings. Spin and swing drop, the bowlers lose some control, and the ball runs faster on the grass. Chasing is easier, so the choice to bat or bowl first matters.

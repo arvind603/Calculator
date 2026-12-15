@@ -1,7 +1,7 @@
 import { World } from '../render/world';
 import { VARIATIONS, VARIATION_LABEL, aiChooseBowler, aimAtStumps, type BowlInput } from '../sim/ai';
 import { BallSim, type BallContext, type BallOutcome, type SimEvent } from '../sim/ballsim';
-import type { DeliverySpec, Variation } from '../sim/delivery';
+import { lengthName, type DeliverySpec, type Variation } from '../sim/delivery';
 import { STRIKER_CREASE_Z, STRIKER_STUMPS_Z, legSign, type FieldPlan } from '../sim/field';
 import { makeBallContext, nextAiDelivery, nextUserDelivery, reviewOffer, settleBall, type ReviewOffer } from '../sim/flow';
 import { Match, type BallSummary } from '../sim/match';
@@ -9,14 +9,15 @@ import { Rng, clamp } from '../sim/rng';
 import type { ShotType } from '../sim/shot';
 import { RCB_SQUAD, defaultXi, makeTeam, validateXi } from '../sim/squads';
 import type { Difficulty, Player, TeamId } from '../sim/types';
-import { UI, type StartOptions } from '../ui/ui';
+import { UI, type CoachView, type Settings, type StartOptions } from '../ui/ui';
 import { Sfx } from './audio';
 import { aiWantsReview, reviewResult, type ReviewResult } from '../sim/drs';
 import { SCENARIOS, scenarioConfig, scoreScenario, type Scenario } from '../sim/scenarios';
-import { VENUES } from '../sim/venue';
+import { VENUES, type VenueId } from '../sim/venue';
 import { TRACK, trackingFrom, type TrackingData } from '../render/drs';
+import { LENGTHS } from '../render/effects';
 import type { DrsRow } from '../ui/ui';
-import { loadSaved, saveSaved, type Saved } from './store';
+import { clearResume, loadResume, loadSaved, saveResume, saveSaved, type ResumeData, type Saved } from './store';
 
 type State = 'menu' | 'tie' | 'reviewOffer' | 'review' | 'pickBowler' | 'prepare' | 'bowlAim' | 'bowlMeter' | 'ball' | 'result' | 'replay' | 'break' | 'end';
 
@@ -46,6 +47,8 @@ export class Game {
   private shotType: ShotType = 'ground';
   private keys = new Set<string>();
   private swipe: { x: number; y: number; id: number } | null = null;
+  /** Pointer that moves the bowling target. */
+  private aimPointer: number | null = null;
   private variation: Variation = 'stock';
   private target = { x: 0, length: 6.4 };
   private meterT = 0;
@@ -72,6 +75,9 @@ export class Game {
   private superRound = 0;
   private milestones = new Set<string>();
   private scenario: Scenario | null = null;
+  /** Settings of the last match, for "Play again". */
+  private lastOptions: StartOptions | null = null;
+  private nets: NetsState | null = null;
   /** The outcome that waits for a review decision. */
   private pending: BallOutcome | null = null;
   private offer: (ReviewOffer & { userDecides: boolean; aiChoice: boolean }) | null = null;
@@ -104,6 +110,14 @@ export class Game {
         this.ui.showScenarios();
       },
       review: (yes) => this.answerReview(yes, true),
+      setting: (k, v) => this.applySetting(k, v),
+      rematch: () => (this.lastOptions ? this.startMatch(this.lastOptions) : this.toMenu()),
+      nets: () => this.startNets(),
+      netsBowler: (kind) => this.setNetsBowler(kind),
+      netsSlow: () => {
+        if (this.nets) this.nets.slow = !this.nets.slow;
+      },
+      resumeMatch: () => this.resumeMatch(),
       options: (o) => {
         Object.assign(this.saved, o);
         saveSaved(this.saved);
@@ -152,7 +166,9 @@ export class Game {
     this.world.setVenue(this.saved.venue);
     this.sfx.setEnabled(this.saved.sound);
     this.ui.setSound(this.saved.sound);
+    this.ui.setSettings(this.saved.settings);
     this.world.snapCamera();
+    this.refreshMenuExtras();
     this.ui.showMenu(this.xi, this.recordHtml());
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -161,6 +177,9 @@ export class Game {
 
   private startMatch(o: StartOptions) {
     this.sfx.unlock();
+    this.lastOptions = { ...o };
+    this.nets = null;
+    clearResume();
     const teams = { RCB: makeTeam('RCB', this.xi), CSK: makeTeam('CSK', defaultXi('CSK')) };
     this.match = new Match({ overs: o.overs, difficulty: o.difficulty, battingFirst: o.batFirst ? 'RCB' : 'CSK', teams, venue: o.venue, dew: o.dew });
     this.scenario = null;
@@ -175,6 +194,8 @@ export class Game {
     const sc = SCENARIOS.find((x) => x.id === id);
     if (!sc) return;
     this.sfx.unlock();
+    this.nets = null;
+    clearResume();
     this.difficulty = this.saved.difficulty;
     this.match = new Match(scenarioConfig(sc, this.difficulty));
     this.scenario = sc;
@@ -183,7 +204,7 @@ export class Game {
     this.ui.toast(sc.title, sc.brief, 'plain', 3000);
   }
 
-  private beginMatch() {
+  private beginMatch(resume: { main: Match | null; superRound: number; plan: FieldPlan; at: ResumeData['at'] } | null = null) {
     this.paused = false;
     this.ui.showPause(false);
     this.world.stopReplay();
@@ -204,9 +225,189 @@ export class Game {
     this.world.mode = 'live';
     this.ui.showHud(true);
     this.ui.banner(null);
+    this.ui.coach(null);
     this.ui.updateScore(this.match!);
     this.sfx.cheer(0.5, 2);
+    if (resume) {
+      this.mainMatch = resume.main;
+      this.superRound = resume.superRound;
+      this.plan = resume.plan;
+      if (resume.at === 'break') return this.inningsBreak();
+      if (resume.at === 'tie') {
+        this.setState('tie');
+        this.ui.showTie(this.match!, this.superRound);
+        return;
+      }
+    }
     this.nextBall(true);
+  }
+
+  // ---------- Saved match ----------
+
+  /** Saves the match in progress, so that the player can continue it later. */
+  private saveProgress(at: ResumeData['at']) {
+    if (this.nets || !this.match) return;
+    saveResume({
+      v: 1,
+      match: this.match.toJSON(),
+      main: this.mainMatch ? this.mainMatch.toJSON() : null,
+      scenarioId: this.scenario?.id ?? null,
+      superRound: this.superRound,
+      plan: this.plan,
+      at,
+      savedAt: Date.now(),
+    });
+  }
+
+  private loadProgress(): { d: ResumeData; match: Match; main: Match | null } | null {
+    const d = loadResume();
+    if (!d) return null;
+    try {
+      const match = Match.fromJSON(d.match as ReturnType<Match['toJSON']>);
+      const main = d.main ? Match.fromJSON(d.main as ReturnType<Match['toJSON']>) : null;
+      if (match.complete && d.at === 'play') throw new Error('complete');
+      return { d, match, main };
+    } catch {
+      clearResume();
+      return null;
+    }
+  }
+
+  private resumeMatch() {
+    const p = this.loadProgress();
+    if (!p) return this.toMenu();
+    this.sfx.unlock();
+    const m = p.match;
+    this.match = m;
+    this.nets = null;
+    this.scenario = p.d.scenarioId ? (SCENARIOS.find((x) => x.id === p.d.scenarioId) ?? null) : null;
+    this.difficulty = m.config.difficulty;
+    const main = p.main ?? m;
+    if (!this.scenario)
+      this.lastOptions = { batFirst: main.config.battingFirst === USER, overs: main.config.overs as StartOptions['overs'], difficulty: main.config.difficulty, venue: main.config.venue ?? 'bengaluru', dew: !!main.config.dew };
+    this.world.setVenue((m.config.venue ?? 'bengaluru') as VenueId);
+    const plan = (['attack', 'balanced', 'defend'] as FieldPlan[]).includes(p.d.plan as FieldPlan) ? (p.d.plan as FieldPlan) : 'balanced';
+    this.beginMatch({ main: p.main, superRound: p.d.superRound || 0, plan, at: p.d.at });
+  }
+
+  private refreshMenuExtras() {
+    const p = this.loadProgress();
+    let resume = '';
+    if (p) {
+      const m = p.match;
+      const inn = m.current;
+      const v = VENUES[m.config.venue ?? 'bengaluru'].name;
+      const what = p.d.scenarioId ? (SCENARIOS.find((x) => x.id === p.d.scenarioId)?.title ?? 'Scenario') : m.config.overs === 1 ? 'Super over' : `${m.config.overs}-over match`;
+      const score = `${inn.battingTeam} ${inn.score}/${inn.wickets} (${m.oversText(inn)} ov)`;
+      const need = inn.target !== null && !inn.complete ? ` · need ${m.runsNeeded(inn)} off ${m.ballsLeft(inn)}` : '';
+      resume = p.d.at === 'break' ? `${what} in ${v} · innings break · ${score}` : `${what} in ${v} · ${score}${need}`;
+    }
+    this.ui.setMenuExtras({ resume, firstTime: !this.saved.netsDone && this.saved.records.played === 0 });
+  }
+
+  // ---------- Settings ----------
+
+  private applySetting(k: keyof Settings, v: string) {
+    const st = this.saved.settings;
+    if (k === 'replays' && (v === 'all' || v === 'wickets' || v === 'off')) st.replays = v;
+    else if (k === 'speed' && (v === 'normal' || v === 'fast')) st.speed = v;
+    else if (k === 'haptics') st.haptics = v === 'on';
+    else if (k === 'fieldMap') st.fieldMap = v === 'on';
+    saveSaved(this.saved);
+    this.ui.setSettings(st);
+    if (k === 'haptics' && st.haptics) this.buzz(20);
+  }
+
+  private get fast(): boolean {
+    return this.saved.settings.speed === 'fast';
+  }
+
+  /** Short vibration on phones that support it. */
+  private buzz(pattern: number | number[]) {
+    if (!this.saved.settings.haptics || this.testMode) return;
+    try {
+      navigator.vibrate?.(pattern);
+    } catch {
+      // Not available.
+    }
+  }
+
+  // ---------- Nets ----------
+
+  private startNets() {
+    this.sfx.unlock();
+    const teams = { RCB: makeTeam('RCB', this.xi), CSK: makeTeam('CSK', defaultXi('CSK')) };
+    this.match = new Match({ overs: 20, difficulty: this.saved.difficulty, battingFirst: USER, teams, venue: this.saved.venue, dew: false, reviewsPerInnings: 0 });
+    this.nets = { kind: 'pace', slow: !this.saved.netsDone, step: this.saved.netsDone ? NETS_STEPS.length : 0, count: 0, balls: 0, runs: 0, perfect: 0, good: 0, outs: 0 };
+    this.scenario = null;
+    this.difficulty = this.saved.difficulty;
+    this.match.setBowler(NETS_BOWLER.pace);
+    this.world.setVenue(this.saved.venue);
+    this.beginMatch();
+    this.setShotType('ground');
+  }
+
+  private setNetsBowler(kind: 'pace' | 'spin') {
+    const n = this.nets;
+    const m = this.match;
+    if (!n || !m || n.kind === kind) return;
+    n.kind = kind;
+    m.current.bowlerId = null;
+    m.setBowler(NETS_BOWLER[kind]);
+    // Before the run-up, change the bowler at once.
+    if (this.state === 'prepare') this.nextBall();
+  }
+
+  /** Counts the ball for the nets lessons. */
+  private netsBall(o: BallOutcome) {
+    const n = this.nets!;
+    n.balls++;
+    n.runs += o.runs;
+    if (o.wicket) n.outs++;
+    if (o.shot?.timing === 'perfect') n.perfect++;
+    else if (o.shot?.timing === 'good') n.good++;
+    if (n.step >= NETS_STEPS.length) return;
+    const step = NETS_STEPS[n.step];
+    const side = legSign(this.ctx!.striker.hand);
+    if (!step.check(o, side)) return;
+    n.count++;
+    if (n.count < step.need) return;
+    n.step++;
+    n.count = 0;
+    this.buzz([20, 40, 20]);
+    this.sfx.cheer(0.4, 1.2);
+    if (n.step >= NETS_STEPS.length) {
+      this.saved.netsDone = true;
+      saveSaved(this.saved);
+      this.ui.milestone('NETS COMPLETE!');
+      n.slow = false;
+    } else {
+      this.ui.milestone(`Lesson done: ${step.title}`, 2200);
+      if (NETS_STEPS[n.step].title === 'Lofted shots') this.setShotType('loft');
+      if (NETS_STEPS[n.step].title === 'Running') this.setShotType('ground');
+      if (n.step === 1) n.slow = false;
+    }
+  }
+
+  private coachView(): CoachView | null {
+    const n = this.nets;
+    if (!n || !this.match) return null;
+    const m = this.match;
+    const bowler = m.current.bowlerId ? m.player(m.current.bowlerId) : null;
+    const done = n.step >= NETS_STEPS.length;
+    const step = done ? null : NETS_STEPS[n.step];
+    return {
+      step: n.step,
+      steps: NETS_STEPS.length,
+      title: step ? `${n.step + 1}. ${step.title}` : 'You are ready',
+      text: step ? step.text : 'Start a match, or stay here to practise. Try spin too.',
+      progress: step && step.need > 1 ? `${n.count} of ${step.need}` : '',
+      stats: `${n.balls} balls · ${n.runs} runs · ${n.perfect + n.good} well timed${n.outs ? ` · ${n.outs} out` : ''}`,
+      bowler: bowler ? `${bowler.name} (${n.kind})` : '',
+      kind: n.kind,
+      slow: n.slow,
+      done,
+    };
   }
 
   private toMenu() {
@@ -225,7 +426,10 @@ export class Game {
     this.world.mode = 'menu';
     this.ui.replay(false);
     this.ui.radar(false);
+    this.ui.coach(null);
+    this.nets = null;
     this.ui.setStars(this.saved.stars);
+    this.refreshMenuExtras();
     this.ui.showMenu(this.xi, this.recordHtml());
   }
 
@@ -267,7 +471,7 @@ export class Game {
       const dur = this.world.prepareBall(this.ctx, battingTeam, bowlingTeam, instant);
       this.world.mode = 'live';
       this.world.marker.group.visible = false;
-      this.wait = Math.max(dur, 0.9) + 0.5;
+      this.wait = this.fast ? Math.max(dur * 0.6, 0.55) + 0.2 : Math.max(dur, 0.9) + 0.5;
       this.ui.setPanel('bat');
       this.ui.setHint('Tap around the batter when the ball is in the lit zone');
       this.setState('prepare');
@@ -392,12 +596,22 @@ export class Game {
     this.lastOutcome = o;
     this.ui.showRun('none', 0, false);
     this.present(o);
+    if (this.nets) {
+      // The nets do not change the match: the same batter faces the next ball.
+      this.netsBall(o);
+      this.summary = null;
+      this.wantReplay = false;
+      this.pendingFreeHit = false;
+      this.wait = (o.wicket || o.six || o.four ? 1.6 : 1.2) * (this.fast ? 0.6 : 1);
+      this.setState('result');
+      return;
+    }
     const offer = reviewOffer(m, o);
     if (offer) {
       const userDecides = offer.team === USER;
       this.pending = o;
       this.offer = { ...offer, userDecides, aiChoice: !userDecides && aiWantsReview(offer.info, this.rng, m.reviewsLeft(offer.team)) };
-      this.offerTime = userDecides ? 9 : 1.6;
+      this.offerTime = userDecides ? 9 : this.fast ? 1.1 : 1.6;
       // The offer takes the place of the batting and bowling controls.
       this.ui.setPanel('none');
       this.setState('reviewOffer');
@@ -441,9 +655,11 @@ export class Game {
     this.ui.updateScore(m);
     this.checkMilestones(innBefore, strikerId, bowlerId, wasUserBatting);
     const out = !!summary.wicket;
-    this.wantReplay = !reviewed && (out || o.six) && this.world.canReplay;
+    const rp = this.saved.settings.replays;
+    this.wantReplay = !reviewed && this.world.canReplay && (rp === 'all' ? out || o.six : rp === 'wickets' ? out : false);
     this.pendingFreeHit = m.current.freeHit && !m.current.complete;
-    this.wait = reviewed ? 1.9 : out || o.six ? 1.7 : o.four ? 2.0 : 1.35;
+    this.wait = (reviewed ? 1.9 : out || o.six ? 1.7 : o.four ? 2.0 : 1.35) * (this.fast ? 0.55 : 1);
+    if (!m.complete) this.saveProgress(summary.inningsComplete ? 'break' : 'play');
     this.setState('result');
   }
 
@@ -540,6 +756,7 @@ export class Game {
 
   private afterResult() {
     const m = this.match!;
+    if (this.nets) return this.nextBall();
     const s = this.summary!;
     if (this.pendingFreeHit) {
       this.world.signal('freehit');
@@ -556,6 +773,7 @@ export class Game {
 
   private inningsBreak() {
     this.setState('break');
+    this.saveProgress('break');
     this.sfx.cheer(0.5, 2);
     this.ui.showInningsBreak(this.match!, USER);
   }
@@ -575,6 +793,7 @@ export class Game {
     const res = m.result()!;
     this.ui.radar(false);
     if (this.scenario) {
+      clearResume();
       const sc = this.scenario;
       const score = scoreScenario(sc, m);
       const best = Math.max(score.stars, this.saved.stars[sc.id] ?? 0);
@@ -593,8 +812,10 @@ export class Game {
       this.setState('tie');
       this.sfx.cheer(0.8, 3);
       this.ui.showTie(m, this.superRound);
+      this.saveProgress('tie');
       return;
     }
+    clearResume();
     this.setState('end');
     this.sfx.cheer(res.winner === USER ? 1 : 0.4, 4);
     this.world.stadium.excite(1);
@@ -722,6 +943,15 @@ export class Game {
   private onPointerDown(e: PointerEvent) {
     this.sfx.unlock();
     if (this.paused) return;
+    // A tap after the ball goes on to the next ball. A tap in a replay ends it.
+    if (this.state === 'result' && this.stateT > 0.3) {
+      this.wait = 0;
+      return;
+    }
+    if (this.state === 'replay') {
+      this.world.stopReplay();
+      return;
+    }
     const r = this.canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
@@ -734,17 +964,42 @@ export class Game {
         this.swipe = { x, y, id: e.pointerId };
       } else this.swingAt(dx, dy);
     } else if (this.state === 'bowlAim') {
-      const p = this.world.pickGround((x / this.w) * 2 - 1, -((y / this.h) * 2 - 1));
-      if (p) {
-        this.target.x = clamp(p.x, -1.35, 1.35);
-        this.target.length = clamp(p.z - STRIKER_STUMPS_Z, 0.8, 12.5);
-        this.showTarget();
+      if (this.aimAt(x, y)) {
+        this.aimPointer = e.pointerId;
         this.sfx.click();
       }
     } else if (this.state === 'bowlMeter') this.bowlPress();
   }
 
+  /** Sets the bowling target from a screen position. Returns false if the point is not on the ground. */
+  private aimAt(x: number, y: number): boolean {
+    const p = this.world.pickGround((x / this.w) * 2 - 1, -((y / this.h) * 2 - 1));
+    if (!p) return false;
+    this.target.x = clamp(p.x, -1.35, 1.35);
+    this.target.length = clamp(p.z - STRIKER_STUMPS_Z, 0.8, 12.5);
+    this.showTarget();
+    return true;
+  }
+
+  /** The target in words, for example "Good length · off stump". */
+  private aimText(): string {
+    const m = this.match;
+    if (!m || !m.current.bowlerId || !m.current.strikerId) return '';
+    const kind = m.player(m.current.bowlerId).bowl!.kind;
+    const side = legSign(m.player(m.current.strikerId).hand);
+    const len = { yorker: 'Yorker', full: 'Full length', good: 'Good length', short: 'Short', bouncer: 'Bouncer' }[lengthName(this.target.length, kind)];
+    const lx = side * this.target.x;
+    const line =
+      lx < -0.5 ? 'wide outside off' : lx < -0.17 ? 'outside off' : lx < -0.06 ? 'off stump' : lx <= 0.06 ? 'middle stump' : lx <= 0.17 ? 'leg stump' : 'down leg';
+    return `${len} · ${line}`;
+  }
+
   private onPointerMove(e: PointerEvent) {
+    if (this.aimPointer === e.pointerId && this.state === 'bowlAim') {
+      const r = this.canvas.getBoundingClientRect();
+      this.aimAt(e.clientX - r.left, e.clientY - r.top);
+      return;
+    }
     if (!this.swipe || e.pointerId !== this.swipe.id) return;
     const r = this.canvas.getBoundingClientRect();
     const dx = e.clientX - r.left - this.swipe.x;
@@ -756,6 +1011,7 @@ export class Game {
   }
 
   private onPointerUp(e: PointerEvent) {
+    if (this.aimPointer === e.pointerId) this.aimPointer = null;
     if (!this.swipe || e.pointerId !== this.swipe.id) return;
     this.swipe = null;
     this.swingAt(0, 1, 'defend');
@@ -804,6 +1060,7 @@ export class Game {
         this.sim?.swing(this.shotType, a ?? 0);
       } else if (this.state === 'bowlAim' || this.state === 'bowlMeter') this.bowlPress();
       else if (this.state === 'replay') this.world.stopReplay();
+      else if (this.state === 'result' && this.stateT > 0.3) this.wait = 0;
       return;
     }
     if (this.state === 'reviewOffer') {
@@ -854,7 +1111,7 @@ export class Game {
     const events: SimEvent[] = [];
     let simDt = 0;
     if (!this.paused) {
-      simDt = dt * this.timeScale;
+      simDt = dt * this.timeScale * (this.nets?.slow ? 0.6 : 1);
       let rem = simDt;
       while (rem > 1e-6) {
         const st = Math.min(rem, 1 / 60);
@@ -932,12 +1189,17 @@ export class Game {
       case 'bounce':
         s.bounce();
         break;
+      case 'boundary':
+        if (e.runs === 6) this.buzz([25, 40, 25, 40, 35]);
+        break;
       case 'contact':
+        this.buzz(e.shot.contact === 'edge' ? 8 : e.shot.type === 'defend' ? 10 : 18);
         if (e.shot.contact === 'edge') s.edge();
         else s.bat(e.shot.type === 'defend' ? 0.25 : e.shot.speed / 38);
         break;
       case 'bowled':
         s.stumps();
+        if (e.out) this.buzz([45, 30, 45]);
         break;
       case 'pad':
         s.bounce();
@@ -976,6 +1238,7 @@ export class Game {
     if (this.state === 'ball' && this.userBats && sim) this.ui.showRun(sim.runHint(), sim.runsDone, sim.running);
     else if (this.state !== 'result') this.ui.showRun('none', 0, false);
     if (this.state === 'bowlMeter') this.ui.setMeter(this.meterPos());
+    this.aimUi();
     // Review offer and DRS panel.
     if (this.state === 'reviewOffer' && this.offer) {
       const o = this.offer;
@@ -995,7 +1258,8 @@ export class Game {
     } else if (this.state !== 'review') this.ui.drsPanel(false);
     // Field map.
     const live = this.match && this.ctx && this.state !== 'menu' && this.state !== 'end' && this.state !== 'break' && this.state !== 'tie' && this.state !== 'replay' && this.state !== 'review';
-    if (live && this.ctx) {
+    this.ui.coach(this.coachView());
+    if (live && this.ctx && this.saved.settings.fieldMap) {
       const c = this.ctx;
       const play = !!sim && sim.hasContact;
       const fs = c.fielders.map((f, i) => (play ? sim!.fielderPos(i) : f));
@@ -1008,6 +1272,34 @@ export class Game {
       ]);
     } else this.ui.radar(false);
     if (this.bannerT > 0) this.bannerT -= 1 / 60;
+  }
+
+  /** While the player aims: frame the pitch in the free part of the screen, and show the length areas. */
+  private aimUi() {
+    const aiming = (this.state === 'bowlAim' || this.state === 'bowlMeter') && !!this.match?.current.bowlerId;
+    if (!aiming) {
+      this.world.setAimInset(null);
+      this.world.lengthBands.show(null);
+      this.ui.lengthLabels(null);
+      return;
+    }
+    const m = this.match!;
+    const kind = m.player(m.current.bowlerId!).bowl!.kind;
+    const panel = this.ui.rect('bowlpanel');
+    const sb = this.ui.rect('sb');
+    const inset = { top: sb ? sb.bottom + 6 : 0, right: 0, bottom: 0, left: 0 };
+    if (panel) {
+      if (panel.left > this.w * 0.4) inset.right = this.w - panel.left + 8;
+      else inset.bottom = this.h - panel.top + 8;
+    }
+    this.world.setAimInset(inset);
+    this.world.lengthBands.show(kind);
+    const items = LENGTHS[kind].map((b) => {
+      const p = this.world.project(-1.65, 0, STRIKER_STUMPS_Z + (b.from + b.to) / 2, this.w, this.h);
+      return { text: b.name, x: p.x, y: p.y, color: `#${b.color.toString(16).padStart(6, '0')}` };
+    });
+    this.ui.lengthLabels(this.state === 'bowlAim' ? items : null);
+    this.ui.setAimText(this.aimText());
   }
 
   // ---------- Test support ----------
@@ -1039,6 +1331,8 @@ export class Game {
       lastReview: this.lastReview,
       trackingTime: this.world.trackingTime,
       stars: { ...this.saved.stars },
+      nets: this.nets ? { ...this.nets } : null,
+      settings: { ...this.saved.settings },
       fieldPlan: this.plan,
       score: inn?.score ?? 0,
       wickets: inn?.wickets ?? 0,
@@ -1069,3 +1363,54 @@ export class Game {
     };
   }
 }
+
+interface NetsState {
+  kind: 'pace' | 'spin';
+  slow: boolean;
+  step: number;
+  count: number;
+  balls: number;
+  runs: number;
+  perfect: number;
+  good: number;
+  outs: number;
+}
+
+const NETS_BOWLER = { pace: 'matt-henry', spin: 'noor-ahmad' } as const;
+
+/** Leg-side part of the shot direction that was tapped: +1 = square on the leg side, -1 = square on the off side. */
+const legPart = (o: BallOutcome, side: number) => (o.shot ? side * Math.sin(o.shot.aimed) : 0);
+const clean = (o: BallOutcome) => o.shot?.contact === 'clean';
+
+const NETS_STEPS: { title: string; text: string; need: number; check: (o: BallOutcome, side: number) => boolean }[] = [
+  {
+    title: 'Timing',
+    text: 'Watch the ball bounce. When it is in the lit zone on the pitch, tap anywhere around the batter.',
+    need: 3,
+    check: (o) => clean(o) && (o.shot!.timing === 'perfect' || o.shot!.timing === 'good'),
+  },
+  {
+    title: 'Off side',
+    text: 'The ball goes where you tap. Tap on the side of the OFF label to hit to the off side.',
+    need: 2,
+    check: (o, side) => clean(o) && legPart(o, side) < -0.35,
+  },
+  {
+    title: 'Leg side',
+    text: 'Now tap on the side of the LEG label to hit to the leg side.',
+    need: 2,
+    check: (o, side) => clean(o) && legPart(o, side) > 0.35,
+  },
+  {
+    title: 'Lofted shots',
+    text: 'LOFT is selected. A lofted shot goes in the air. It can go for six, but a fielder can catch it.',
+    need: 2,
+    check: (o) => clean(o) && o.shot!.type === 'loft',
+  },
+  {
+    title: 'Running',
+    text: 'Use GROUND and hit into a gap. When the RUN button is green, press it.',
+    need: 1,
+    check: (o) => o.runs >= 1 && !o.four && !o.six && !o.wide && !o.noBall,
+  },
+];

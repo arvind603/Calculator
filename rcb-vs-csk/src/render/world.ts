@@ -10,7 +10,7 @@ import {
 } from '../sim/field';
 import type { Player, TeamId, Vec3 } from '../sim/types';
 import { Actor } from './actor';
-import { BallFx, TargetMarker, TimingZone } from './effects';
+import { BallFx, LengthBands, TargetMarker, TimingZone } from './effects';
 import { Figure, KITS, P, makePose, type Key, type Pose } from './figure';
 import {
   APPEAL,
@@ -133,6 +133,12 @@ export class World {
   private desFov = 26;
   private followBlend = 0;
   private aspect = 1;
+  private viewW = 1;
+  private viewH = 1;
+  /** Screen area (px) that the controls cover while aiming. The camera frames the pitch in the rest. */
+  private aimInset: { top: number; right: number; bottom: number; left: number } | null = null;
+  private viewOffsetOn = false;
+  readonly lengthBands = new LengthBands();
 
   // Replay recorder.
   private rec = new Float32Array(MAX_FRAMES * SNAP);
@@ -164,7 +170,7 @@ export class World {
     this.scene.fog = new THREE.Fog(0x0a1024, 170, 520);
     this.scene.add(this.stadium.group);
     this.stadium.addLights(this.scene);
-    this.scene.add(this.ballFx.group, this.zone.mesh, this.marker.group, this.tracking.group);
+    this.scene.add(this.ballFx.group, this.zone.mesh, this.marker.group, this.tracking.group, this.lengthBands.group);
     this.zone.mesh.visible = false;
     this.ballFx.setVisible(false);
 
@@ -191,8 +197,14 @@ export class World {
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
     this.aspect = w / h;
+    this.viewW = w;
+    this.viewH = h;
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
+  }
+
+  setAimInset(inset: { top: number; right: number; bottom: number; left: number } | null) {
+    this.aimInset = inset;
   }
 
   private makeBatter(pl: Player, team: TeamId): Actor {
@@ -757,9 +769,10 @@ export class World {
       kPos = 1.2;
       kLook = 1.5;
     } else if (this.mode === 'aim') {
-      this.desPos.set(0, portrait ? 15 : 11.5, portrait ? 9 : 7.5);
-      this.desLook.set(0, 0, -4.6);
-      this.desFov = portrait ? 46 : 34;
+      // High behind the bowler. The view shows the pitch from the striker's stumps to the bouncer area.
+      this.desPos.set(0, 11, 9);
+      this.desLook.set(0, 0, -2.8);
+      this.desFov = this.aimFov(37);
     } else {
       this.desPos.set(0, portrait ? 9.2 : 8.4, 31);
       this.desLook.set(0, 1.0, portrait ? -3.4 : -4.2);
@@ -795,6 +808,46 @@ export class World {
     }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.applyViewOffset();
+  }
+
+  /** The free part of the screen while aiming, or null. */
+  private freeArea() {
+    const i = this.aimInset;
+    if (this.mode !== 'aim' || !i || this.trackT >= 0 || this.replay) return null;
+    const fw = Math.max(80, this.viewW - i.left - i.right);
+    const fh = Math.max(80, this.viewH - i.top - i.bottom);
+    return { fw, fh, dx: (i.left - i.right) / 2, dy: (i.top - i.bottom) / 2 };
+  }
+
+  /** Camera fov that shows the angle `free` (deg) over the free part of the screen. */
+  private aimFov(free: number): number {
+    const a = this.freeArea();
+    if (!a) return free;
+    const focal = a.fh / (2 * Math.tan((free * Math.PI) / 360));
+    const fullH = this.viewH + 2 * Math.abs(a.dy);
+    return (2 * Math.atan(fullH / (2 * focal)) * 180) / Math.PI;
+  }
+
+  /** Moves the centre of the picture into the free part of the screen. */
+  private applyViewOffset() {
+    const a = this.freeArea();
+    if (!a) {
+      if (this.viewOffsetOn) {
+        this.viewOffsetOn = false;
+        this.camera.clearViewOffset();
+        this.camera.aspect = this.aspect;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+    const ax = Math.abs(a.dx);
+    const ay = Math.abs(a.dy);
+    const fullW = this.viewW + 2 * ax;
+    const fullH = this.viewH + 2 * ay;
+    this.camera.aspect = fullW / fullH;
+    this.camera.setViewOffset(fullW, fullH, ax - a.dx, ay - a.dy, this.viewW, this.viewH);
+    this.viewOffsetOn = true;
   }
 
   /** Moves the camera to its target at once. */
